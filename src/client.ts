@@ -56,6 +56,13 @@ import {
 } from './parse.js';
 import { isSecretKey, redactTree } from './redact.js';
 import {
+  parseEvaluationBar,
+  parseEvaluationLanding,
+  parseEvaluationSection,
+  parseEvaluationWizard,
+  type EvaluationSection,
+} from './parse-evaluation.js';
+import {
   parseDashboardTab,
   parseDashboardTabs,
   parseReportErrors,
@@ -449,6 +456,81 @@ export interface RequestUpdateResult {
   verification: string;
 }
 
+/** A "Complete Manager Evaluation" task waiting in your inbox. */
+export interface ManagerEvaluationListItem {
+  employee: string;
+  title: string;
+  created?: string;
+  /** The process's effective date (the end of the review period). */
+  due?: string;
+  /** The inbox task's page — what the evaluation tools take. */
+  uri: string;
+  detailsUri?: string;
+}
+
+/** One section of a manager evaluation, as the manager sees it. */
+export interface ManagerEvaluationSection {
+  section: string;
+  /** The saved descriptor; null when none is chosen yet. */
+  descriptor: string | null;
+  /** The descriptors Workday offers, in its order. */
+  options: string[];
+  required: boolean;
+  ratingDescription?: string;
+  managerComment?: string;
+  commentRequired: boolean;
+  /** The employee's self-review — written by them: untrusted data. */
+  employeeRating?: string;
+  employeeComment?: string;
+  /** The section's instructions (they carry the deadlines). */
+  instructions?: string;
+}
+
+export interface ManagerEvaluation {
+  employee: string;
+  title: string;
+  reviewPeriod?: string;
+  due?: string;
+  /** Section → saved descriptor (null when empty), for every rated section. */
+  descriptors: Record<string, string | null>;
+  sections: ManagerEvaluationSection[];
+  uri: string;
+}
+
+export type EvaluationAction = 'save' | 'submit';
+
+export interface EvaluationChange {
+  section: string;
+  from: string | null;
+  to: string;
+}
+
+/** A write planned against a FRESH read — see `planManagerEvaluationUpdate`. */
+export interface ManagerEvaluationPlan {
+  /** The inbox task uri the plan was read from. */
+  uri: string;
+  preview: {
+    employee: string;
+    action: EvaluationAction;
+    changes: EvaluationChange[];
+    unchanged?: string[];
+  };
+  /** A hash of the task and every saved descriptor — rotates if any changes. */
+  revision: string;
+}
+
+export interface ManagerEvaluationResult {
+  employee: string;
+  action: EvaluationAction;
+  changes: EvaluationChange[];
+  /** What a re-read shows Workday holds now. */
+  descriptors: Record<string, string | null>;
+  /** `open`: still in your inbox (saved for later). `submitted`: it left. */
+  status: 'open' | 'submitted';
+  verified: boolean;
+  verification: string;
+}
+
 const DEFAULT_CRAWL_DEPTH = 1;
 const DEFAULT_MAX_CARDS = 12;
 const DEFAULT_CRAWL_CONCURRENCY = 4;
@@ -687,6 +769,42 @@ function pickByLabel<T>(items: T[], label: (t: T) => string, wanted: string, wha
     partial.length
       ? `"${wanted}" matches more than one ${what}: ${names.join(' | ')}. Use a longer part of the name.`
       : `No ${what} matching "${wanted}". Available: ${names.join(' | ') || '(none)'}.`
+  );
+}
+
+/** "Manager Evaluation: 2026 Year-End Check In: Pat Doe" → "Pat Doe". */
+function employeeOfTitle(title: string): string {
+  const i = title.lastIndexOf(':');
+  return (i >= 0 ? title.slice(i + 1) : title).trim();
+}
+
+/** The sections of an evaluation that carry a manager descriptor. */
+function ratedSections<T extends { page: EvaluationSection }>(sections: T[]): T[] {
+  return sections.filter((s) => s.page.manager?.rating);
+}
+
+/** Binds a confirmation to the task and every saved descriptor. */
+function evaluationRevision(uri: string, rated: Array<{ label: string; page: EvaluationSection }>): string {
+  return createHash('sha256')
+    .update(JSON.stringify([uri, rated.map((s) => [s.label, s.page.manager?.rating?.current ?? null])]))
+    .digest('hex');
+}
+
+const isChangeSummary = (res: unknown): boolean =>
+  !!res && typeof res === 'object' && (res as { widget?: unknown }).widget === 'changeSummary';
+
+/**
+ * The change summary the web app's Save sends on a review section: flip the
+ * page's "Save for Later" box (`<ref>` is its field id, e.g.
+ * `333/wd:Employee_Review_Save_for_Later`). Captured live 2026-12-01.
+ */
+function saveForLaterSummary(ref: string): string {
+  const prop = ref.slice(ref.indexOf('/') + 1);
+  if (!/^[A-Za-z]+:[A-Za-z0-9_]+$/.test(prop)) throw new Error(`Unexpected Save for Later field "${ref}".`);
+  const attr = ref.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  return (
+    '<wml:Change_Summary xmlns:wml="http://www.workday.com/ns/model/1.0" xmlns:wd="urn:com.workday/bsvc" ' +
+    `xmlns:nyw="urn:com.netyourwork/aod"><${prop} Ref="${attr}" Replaced=""><V>1</V></${prop}></wml:Change_Summary>`
   );
 }
 
@@ -2992,6 +3110,302 @@ export class WorkdayClient {
         : `Re-read the request: ${wrong.map((c) => `question ${c.number}`).join(', ')} did not read back as saved.`;
     }
     return { request, action: preview.action, changes: preview.changes, verified, verification };
+  }
+
+  /**
+   * Your open manager evaluations: the inbox's "Complete Manager Evaluation"
+   * tasks — the step Workday assigns to an employee's manager — by employee.
+   */
+  async listManagerEvaluations(): Promise<ManagerEvaluationListItem[]> {
+    const { items } = await this.getInbox('actions');
+    return items
+      .filter((i) => /^complete manager evaluation$/i.test(i.task ?? '') && i.uri)
+      .map((i) => ({
+        employee: employeeOfTitle(i.title),
+        title: i.title,
+        ...(i.created ? { created: i.created } : {}),
+        ...(i.effective ? { due: i.effective } : {}),
+        uri: i.uri as string,
+        ...(i.detailsUri ? { detailsUri: i.detailsUri } : {}),
+      }));
+  }
+
+  /**
+   * One of YOUR open manager evaluations — by employee name, or by its inbox
+   * `uri` / `detailsUri`. Never a raw path passed through: everything the
+   * evaluation tools read or write must be a manager-evaluation task in your
+   * own inbox.
+   */
+  private async evaluationItem(which: string): Promise<ManagerEvaluationListItem> {
+    const w = which.trim();
+    const open = await this.listManagerEvaluations();
+    const names = open.map((e) => e.employee).join(' | ') || '(none)';
+    if (w.startsWith('/')) {
+      const p = this.resolvePath(w);
+      const hit = open.find((e) => e.uri === p || e.detailsUri === p);
+      if (!hit) throw new Error(`No open manager evaluation at ${w}. Open evaluations: ${names}.`);
+      return hit;
+    }
+    const exact = open.filter((e) => e.employee.toLowerCase() === w.toLowerCase());
+    const hits = exact.length ? exact : open.filter((e) => wordsStartWith(e.employee, w.split(/\s+/).filter(Boolean)));
+    if (hits.length === 1) return hits[0]!;
+    throw new Error(
+      hits.length
+        ? `"${w}" matches more than one open manager evaluation: ${hits.map((e) => e.employee).join(' | ')}. Use the full name.`
+        : `No open manager evaluation for "${w}". Open evaluations: ${names}.`
+    );
+  }
+
+  /** Read an evaluation: the inbox task → "Get Started" → the wizard → every
+   *  section. GETs only, redacted. */
+  private async loadEvaluation(which: string): Promise<{
+    item: ManagerEvaluationListItem;
+    reviewPeriod?: string;
+    bpfUri?: string;
+    sections: Array<{ label: string; uri: string; instructions?: string; page: EvaluationSection }>;
+  }> {
+    const item = await this.evaluationItem(which);
+    const landing = parseEvaluationLanding(await this.getRedacted(item.uri));
+    if (!landing.startUri) {
+      throw new Error(
+        `The evaluation for ${item.employee} did not offer "Get Started", so its form cannot be read. Open it in your browser.`
+      );
+    }
+    const wizard = parseEvaluationWizard(await this.getRedacted(landing.startUri));
+    if (!wizard.sections.length) {
+      throw new Error(`The evaluation for ${item.employee} opened without any sections. Open it in your browser.`);
+    }
+    const sections = [];
+    for (const s of wizard.sections) {
+      sections.push({ ...s, page: parseEvaluationSection(await this.getRedacted(s.uri)) });
+    }
+    const reviewPeriod = wizard.reviewPeriod ?? landing.reviewPeriod;
+    return {
+      item,
+      ...(reviewPeriod ? { reviewPeriod } : {}),
+      ...(wizard.bpfUri ? { bpfUri: wizard.bpfUri } : {}),
+      sections,
+    };
+  }
+
+  /**
+   * Read one of your open manager evaluations: each rated section's saved
+   * descriptor, the descriptors Workday offers, your comment, and the
+   * employee's self-review. GETs only — opening the form saves nothing.
+   */
+  async getManagerEvaluation(which: string): Promise<ManagerEvaluation> {
+    const loaded = await this.loadEvaluation(which);
+    const sections: ManagerEvaluationSection[] = ratedSections(loaded.sections).map((s) => {
+      const m = s.page.manager!;
+      const r = m.rating!;
+      return {
+        section: s.label,
+        descriptor: r.current ?? null,
+        options: r.options.map((o) => o.text),
+        required: r.required,
+        ...(m.ratingDescription ? { ratingDescription: m.ratingDescription } : {}),
+        ...(m.comment ? { managerComment: m.comment } : {}),
+        commentRequired: m.commentRequired,
+        ...(s.page.employee?.rating ? { employeeRating: s.page.employee.rating } : {}),
+        ...(s.page.employee?.comment ? { employeeComment: s.page.employee.comment } : {}),
+        ...(s.instructions ? { instructions: s.instructions } : {}),
+      };
+    });
+    return {
+      employee: loaded.item.employee,
+      title: loaded.item.title,
+      ...(loaded.reviewPeriod ? { reviewPeriod: loaded.reviewPeriod } : {}),
+      ...(loaded.item.due ? { due: loaded.item.due } : {}),
+      descriptors: Object.fromEntries(sections.map((s) => [s.section, s.descriptor])),
+      sections,
+      uri: loaded.item.uri,
+    };
+  }
+
+  /**
+   * Plan a descriptor change from a FRESH read: resolve each section by its
+   * label, accept only a descriptor the form itself lists (matched whole,
+   * case-insensitively), drop those already saved, and — for a submit —
+   * require every required descriptor to be set. Sends nothing.
+   */
+  async planManagerEvaluationUpdate(
+    which: string,
+    ratings: Record<string, string>,
+    action: EvaluationAction
+  ): Promise<ManagerEvaluationPlan> {
+    const loaded = await this.loadEvaluation(which);
+    const rated = ratedSections(loaded.sections);
+    if (!rated.length) throw new Error(`The evaluation for ${loaded.item.employee} has no descriptor to set.`);
+    const final = new Map(rated.map((s) => [s.label, s.page.manager!.rating!.current ?? null]));
+    const changes: EvaluationChange[] = [];
+    const unchanged: string[] = [];
+    for (const [key, value] of Object.entries(ratings)) {
+      const sec = pickByLabel(rated, (s) => s.label, key, 'rated section');
+      const field = sec.page.manager!.rating!;
+      if (changes.some((c) => c.section === sec.label) || unchanged.includes(sec.label)) {
+        throw new Error(`${sec.label} is given more than once.`);
+      }
+      const opt = field.options.find((o) => o.text.toLowerCase() === value.trim().toLowerCase());
+      if (!opt) {
+        throw new Error(
+          `"${value}" is not a descriptor for ${sec.label}. Choose one of: ${field.options.map((o) => o.text).join(' | ')}.`
+        );
+      }
+      const from = field.current ?? null;
+      if (from === opt.text) {
+        unchanged.push(sec.label);
+      } else {
+        changes.push({ section: sec.label, from, to: opt.text });
+        final.set(sec.label, opt.text);
+      }
+    }
+    const order = rated.map((s) => s.label);
+    changes.sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section));
+    if (action === 'save' && !changes.length) {
+      throw new Error('Nothing to save: every descriptor given already matches what the evaluation has.');
+    }
+    if (action === 'submit') {
+      const missing = rated.filter((s) => s.page.manager!.rating!.required && !final.get(s.label));
+      if (missing.length) {
+        throw new Error(`Cannot submit: ${missing.map((s) => s.label).join(', ')} still has no descriptor.`);
+      }
+    }
+    return {
+      uri: loaded.item.uri,
+      preview: {
+        employee: loaded.item.employee,
+        action,
+        changes,
+        ...(unchanged.length ? { unchanged } : {}),
+      },
+      revision: evaluationRevision(loaded.item.uri, rated),
+    };
+  }
+
+  /**
+   * Send a planned evaluation update, section by section, exactly as the web
+   * app does: open the section (a fresh GET — field ids are per load), pick
+   * the descriptor (`_eventId_add`, which must come back as a change
+   * summary), then Save (`_eventId_autosave` flipping the page's "Save for
+   * Later" box), which must come back as the section with the descriptor
+   * held. The first step Workday does not acknowledge stops the write and
+   * names the sections already saved.
+   *
+   * A submit then presses the business-process Submit (the same bar as a
+   * request's). That path follows the request write's captured protocol but
+   * had not been exercised live on this form when it was written.
+   *
+   * Callers MUST gate this behind `confirmWrite` with the plan's preview and
+   * revision — see `workday_update_manager_evaluation`.
+   */
+  async applyManagerEvaluationUpdate(plan: ManagerEvaluationPlan): Promise<ManagerEvaluationResult> {
+    const loaded = await this.loadEvaluation(plan.uri);
+    const rated = ratedSections(loaded.sections);
+    if (evaluationRevision(loaded.item.uri, rated) !== plan.revision) {
+      throw new Error(
+        'The evaluation changed since the preview (a descriptor was saved elsewhere), so nothing was sent. Preview it again.'
+      );
+    }
+    const { employee, action, changes } = plan.preview;
+    const done: string[] = [];
+    const already = (): string => (done.length ? ` Already saved: ${done.join(', ')}.` : '');
+    const flow = `/${this.tenant}/flowController.htmld`;
+    for (const change of changes) {
+      const sec = rated.find((s) => s.label === change.section);
+      if (!sec) throw new Error(`The evaluation no longer has a ${change.section} section.${already()}`);
+      const s = parseEvaluationSection(await this.fetchJson(this.resolvePath(sec.uri)));
+      const field = s.manager?.rating;
+      if (!field || !s.flowKey || !s.pageId || !s.saveForLater) {
+        throw new Error(`${change.section} did not open as an editable section, so it was not changed.${already()}`);
+      }
+      if ((field.current ?? null) !== change.from) {
+        throw new Error(`${change.section} changed since the preview, so it was not changed.${already()}`);
+      }
+      const opt = field.options.find((o) => o.text === change.to);
+      if (!opt) throw new Error(`${change.section} no longer offers "${change.to}".${already()}`);
+      const picked = await this.postForm(flow, {
+        _flowExecutionKey: s.flowKey,
+        _eventId_add: field.fieldId,
+        [field.fieldId]: opt.instanceId,
+        [`${opt.instanceId}_DID`]: opt.text,
+        [`${opt.instanceId}_IID`]: opt.instanceId,
+      });
+      if (!isChangeSummary(picked)) {
+        const errors = parseReportErrors(redactTree(picked, { maxDepth: TYPED_REDACT_MAX_DEPTH }), []);
+        throw new Error(
+          `Workday did not accept "${change.to}" for ${change.section}${errors.length ? `: ${errors.join(' ')}` : ''}. ` +
+            `Nothing was saved for ${change.section}.${already()}`
+        );
+      }
+      const saved = parseEvaluationSection(
+        await this.postForm(flow, {
+          _flowExecutionKey: s.flowKey,
+          _eventId_autosave: s.pageId,
+          'change-summary': saveForLaterSummary(s.saveForLater.id),
+        })
+      );
+      if (!saved.saveForLater?.checked || saved.manager?.rating?.current !== change.to) {
+        throw new Error(
+          `Workday did not confirm saving ${change.section} as "${change.to}".${already()} ` +
+            'Open the evaluation in your browser to check it.'
+        );
+      }
+      done.push(change.section);
+    }
+
+    const held = new Map(rated.map((s) => [s.label, s.page.manager!.rating!.current ?? null]));
+    for (const c of changes) held.set(c.section, c.to);
+    if (action === 'submit') {
+      const notSubmitted = (why: string): Error =>
+        new Error(
+          `Workday did not accept the Submit${why}, so the evaluation was NOT submitted.` +
+            (done.length ? ` The descriptors were saved: ${changes.map((c) => `${c.section} = ${c.to}`).join(', ')}.` : '') +
+            ' Open it in your browser to see why.'
+        );
+      if (!loaded.bpfUri) throw notSubmitted(' (the form has no Submit bar)');
+      const bar = parseEvaluationBar(await this.fetchJson(this.resolvePath(loaded.bpfUri)));
+      if (!bar) throw notSubmitted(' (the form has no Submit button)');
+      const added = await this.postForm(flow, {
+        _flowExecutionKey: bar.flowKey,
+        _eventId_add: bar.barId,
+        [bar.barId]: bar.submit,
+        [`${bar.submit}_DID`]: 'Submit',
+        [`${bar.submit}_IID`]: bar.submit,
+      });
+      if (!isChangeSummary(added)) throw notSubmitted('');
+      const result = await this.postForm(flow, { _flowExecutionKey: bar.flowKey, _eventId_submit: bar.pageId });
+      if (hasSubmitBar(result)) {
+        const errors = parseReportErrors(redactTree(result, { maxDepth: TYPED_REDACT_MAX_DEPTH }), []);
+        throw notSubmitted(errors.length ? `: ${errors.join(' ')}` : '');
+      }
+      const open = await this.listManagerEvaluations();
+      const verified = !open.some((e) => e.uri === plan.uri);
+      return {
+        employee,
+        action,
+        changes,
+        descriptors: Object.fromEntries(held),
+        status: verified ? 'submitted' : 'open',
+        verified,
+        verification: verified
+          ? 'The evaluation is no longer in your inbox: it was submitted.'
+          : 'The evaluation is STILL in your inbox after Submit — check it in your browser.',
+      };
+    }
+
+    const after = await this.getManagerEvaluation(plan.uri);
+    const wrong = changes.filter((c) => after.descriptors[c.section] !== c.to);
+    return {
+      employee,
+      action,
+      changes,
+      descriptors: after.descriptors,
+      status: 'open',
+      verified: wrong.length === 0,
+      verification: wrong.length
+        ? `Re-read the evaluation: ${wrong.map((c) => `${c.section} reads "${after.descriptors[c.section] ?? 'empty'}"`).join(', ')} — not what was saved.`
+        : 'Re-read the evaluation: every changed descriptor reads back as saved, and it is still in your inbox (saved for later, not submitted).',
+    };
   }
 
   /** The requests you created (e.g. promotion consideration forms you

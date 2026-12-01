@@ -11,6 +11,7 @@ import { registerRequestTools } from '../src/tools/requests.js';
 import { registerBenefitTools } from '../src/tools/benefits.js';
 import { registerReportTools } from '../src/tools/reports.js';
 import { registerFeedbackTools } from '../src/tools/feedback.js';
+import { registerEvaluationTools } from '../src/tools/evaluation.js';
 import type { BridgeProbeResult, BridgeStatus, WorkdayTransport } from '../src/transport.js';
 
 /**
@@ -21,9 +22,10 @@ import type { BridgeProbeResult, BridgeStatus, WorkdayTransport } from '../src/t
  * claim to be destructive. Reads the annotations off the wire (tools/list),
  * not a hand-kept list.
  *
- * workday-mcp's four writes are workday_update_request,
- * workday_update_benefit_enrollment, workday_give_feedback and
- * workday_request_feedback (all confirm-gated), so the write checks
+ * workday-mcp's five writes are workday_update_request,
+ * workday_update_benefit_enrollment, workday_give_feedback,
+ * workday_request_feedback and workday_update_manager_evaluation (all
+ * confirm-gated), so the write checks
  * below hold them to an explicit destructiveHint.
  */
 interface Ann { readOnlyHint?: unknown; destructiveHint?: unknown; openWorldHint?: unknown }
@@ -58,6 +60,7 @@ beforeAll(async () => {
     registerBenefitTools(s, client);
     registerReportTools(s, client);
     registerFeedbackTools(s, client);
+    registerEvaluationTools(s, client);
   });
   ann = Object.fromEntries(
     (await harness.client.listTools()).tools.map((t) => [t.name, t.annotations as Ann | undefined]),
@@ -69,7 +72,7 @@ afterAll(async () => {
 
 describe('tool annotations', () => {
   it('covers the full surface (guards against a registrar being dropped here)', () => {
-    expect(Object.keys(ann)).toHaveLength(27);
+    expect(Object.keys(ann)).toHaveLength(29);
   });
 
   it('sets an explicit boolean readOnlyHint on every tool', () => {
@@ -96,7 +99,7 @@ describe('tool annotations', () => {
     expect(Object.entries(ann).filter(([, a]) => a?.openWorldHint !== true).map(([n]) => n)).toEqual([]);
   });
 
-  it('has exactly four writes — the confirm-gated request, benefits and feedback ones — and no other', () => {
+  it('has exactly five writes — the confirm-gated request, benefits, feedback and evaluation ones — and no other', () => {
     // A new write must be added here on purpose, with a confirmWrite gate and
     // a gate test (see tests/tool-request-write.test.ts).
     expect(Object.entries(ann).filter(([, a]) => a?.readOnlyHint !== true).map(([n]) => n)).toEqual([
@@ -104,6 +107,7 @@ describe('tool annotations', () => {
       'workday_update_benefit_enrollment',
       'workday_give_feedback',
       'workday_request_feedback',
+      'workday_update_manager_evaluation',
     ]);
   });
 });
