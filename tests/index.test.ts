@@ -10,6 +10,7 @@ import { registerRequestTools } from '../src/tools/requests.js';
 import { registerBenefitTools } from '../src/tools/benefits.js';
 import { registerReportTools } from '../src/tools/reports.js';
 import { registerFeedbackTools } from '../src/tools/feedback.js';
+import { registerEvaluationTools } from '../src/tools/evaluation.js';
 import { WorkdayClient } from '../src/client.js';
 import type { WorkdayTransport, BridgeStatus, BridgeProbeResult } from '../src/transport.js';
 
@@ -53,6 +54,7 @@ describe('tool registration', () => {
     registerBenefitTools(server, client);
     registerReportTools(server, client);
     registerFeedbackTools(server, client);
+    registerEvaluationTools(server, client);
     expect(names).toEqual([
       'workday_healthcheck',
       'workday_get_apps',
@@ -81,6 +83,8 @@ describe('tool registration', () => {
       'workday_get_dashboard',
       'workday_give_feedback',
       'workday_request_feedback',
+      'workday_get_manager_evaluation',
+      'workday_update_manager_evaluation',
     ]);
   });
 });
@@ -104,6 +108,7 @@ describe('manifest.json tool list', () => {
     registerBenefitTools(server, client);
     registerReportTools(server, client);
     registerFeedbackTools(server, client);
+    registerEvaluationTools(server, client);
     expect(manifest.tools.map((t) => t.name).sort()).toEqual([...names].sort());
     for (const t of manifest.tools) expect(t.description, t.name).toBeTruthy();
   });

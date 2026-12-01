@@ -67,6 +67,14 @@ every request rides the user's signed-in `*.myworkday.com` tab.
   ids, the feedback field, badge options, recipients and template prompts,
   the question list, and the hidden visibility defaults (which the preview
   states); plus changeSummary readers for added question rows.
+- `src/parse-evaluation.ts` — the "Complete Manager Evaluation" task: the
+  inbox landing page (GET "Get Started"), the task wizard it opens, each
+  section's manager Rating dropdown / comment beside the disabled employee
+  self-review (Overall Performance also carries HIDDEN override and
+  calculated-rating dropdowns — only the visible Rating is the descriptor),
+  and the business-process Submit bar. `tools/evaluation.ts` registers
+  `workday_get_manager_evaluation` and `workday_update_manager_evaluation`;
+  scope is your own inbox's manager-evaluation tasks, never a raw path.
 - `src/rich-text.ts` — Workday rich text through `@chrischall/mcp-utils/rich`.
   Prose a person wrote reads as Markdown (`readRichText`), labels and prompts
   as text (`readPlainText`, which `stripHtml` now is). Writes go Markdown →
@@ -87,9 +95,10 @@ See `docs/WORKDAY-API.md` for the captured endpoint shapes and the widget schema
 - **TDD.** Failing test → minimal code → green. The parser especially.
 - **Verify the parser against real bytes**, not just synthetic fixtures — the
   `propertyName`-vs-object-key bug only showed up against live data.
-- Reads only the user's own data. **There are four writes,
+- Reads only the user's own data. **There are five writes,
   `workday_update_request`, `workday_update_benefit_enrollment`,
-  `workday_give_feedback` and `workday_request_feedback`.** The
+  `workday_give_feedback`, `workday_request_feedback` and
+  `workday_update_manager_evaluation`.** The
   first (src/tools/requests.ts): `planRequestUpdate` (fresh read → diff → steps,
   sends nothing) → `confirmWrite` (token bound to request, action, answers,
   preview and a revision hash of the saved answers) → `applyRequestUpdate`
@@ -105,8 +114,17 @@ See `docs/WORKDAY-API.md` for the captured endpoint shapes and the widget schema
   revision is a hash of that preview plus every instance id it resolved; the
   apply re-drives a fresh form, refuses to press Submit if the hash differs,
   requires a changeSummary for every step, and re-reads Feedback Given /
-  Requested. Any new write must follow that shape and be added to the explicit
-  write allowlist in tests/tool-annotations.test.ts.
+  Requested. The evaluation write (src/tools/evaluation.ts):
+  `planManagerEvaluationUpdate` (fresh read → descriptors validated against
+  the form's own options → diff, sends nothing) → `confirmWrite` (revision
+  hashes the task and every saved descriptor) → `applyManagerEvaluationUpdate`,
+  which re-reads, refuses on any drift, then per section: fresh GET, pick
+  (`_eventId_add`, must be a changeSummary), Save (`_eventId_autosave` with the
+  Save-for-Later change-summary, must come back checked with the descriptor),
+  naming the sections already saved on any failure; Submit then uses the
+  business-process bar (not yet exercised live). Any new write must follow
+  that shape and be added to the explicit write allowlist in
+  tests/tool-annotations.test.ts.
 - Version lives once in `src/version.ts` (`x-release-please-version`); don't
   hand-bump — release-please owns it. `extra-files` in `release-please-config.json`
   must list every version-bearing manifest.

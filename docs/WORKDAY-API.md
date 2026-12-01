@@ -467,6 +467,66 @@ Steps 1–3 each return a `changeSummary`; without step 4 nothing is saved.
 `_eventId_cancel` on a GET-opened revise flow returns `Application_Error` —
 leave such a flow to expire.
 
+### Manager evaluations (captured 2026-12-01, from the user's own browser)
+
+Implemented by `workday_get_manager_evaluation` /
+`workday_update_manager_evaluation` (`src/parse-evaluation.ts`). The inbox
+task **"Complete Manager Evaluation"** (type "Complete Manager Evaluation for
+Performance Review", title `Manager Evaluation: <period>: <employee>`).
+
+1. `GET` the inbox `uri` (`/inst/1007$…/rel-task/2997$274`) → a landing page:
+   a `stylizedHeader` (the process moniker, "Review Period") and a
+   `commandButton` **"Get Started"** with `httpMethod: GET`
+   (`/inst/1007$…/rel-task/2998$40105`).
+2. `GET` Get Started → a `taskWizard`: `taskWizardSections` (Review Feedback,
+   Goals, TU Beliefs, Overall Performance, Development Plan), each with a
+   GET-able `uri` (`/task-wizard/<ctx>/<taskId>/context/<id>`; `<ctx>` is new
+   on every wizard load) and `instructionalText` (the deadlines live here:
+   "Save the performance descriptors by December 4 … January 12"); a
+   `summaryButton` (Review, a GET to a read-only `taskReview`); and an
+   `embeddedEdit` uri (`/inst/<evt>/rel-task/2997$3683/bpf/parent/<ctx>`) —
+   the business-process toolbar, a GET that returns a `bpfButtonBar`
+   (Submit `934$20`, Send Back, Save for Later `934$14`) on its own flow.
+3. Each section page is EDIT mode with a `flowExecutionKey`, `body.id`, and a
+   `mutexButtonBar` → `mutexButton` (`autosave: true`) → `checkBoxInput`
+   "Save for Later" (`<n>/wd:Employee_Review_Save_for_Later`). Goals and TU
+   Beliefs hold a "Manager Summary" panel (required `dropDownSelectList`
+   Rating, `wd:Review_Rating_Calculated_or_Persisted--IS`; Rating
+   Description; Comment) beside a disabled "Employee Summary" panel. Overall
+   Performance's "Manager" panel also carries HIDDEN (`hideAdvice: ALWAYS`)
+   Default Rating, override Rating (`wd:Override_Review_Rating_for_Manager--IS`)
+   and "Override Calculated Rating" fields; the descriptor is the visible
+   required Rating (`wd:Rating_Selected_for_Prompt_for_Rating--IS`). Options
+   on this tenant: Leading `672$79`, Performing `672$80`, Inconsistently
+   Performing `672$81`, New to TU `672$82` — read them off the form.
+
+**Saving a descriptor** (the web app's own requests, captured with a
+Performing → Leading round trip on an already-Leading section):
+
+- pick → `POST flowController` `_eventId_add=<fieldId>`,
+  `<fieldId>=<optionIid>`, `<iid>_DID=<text>`, `<iid>_IID=<iid>` (no
+  `_PV`/`_V`, unlike a request's radio) → `changeSummary` (`selectedIds`,
+  the new Rating Description).
+- **Save** → `POST flowController` `_eventId_autosave=<body.id>` with
+  `change-summary=<wml:Change_Summary xmlns:wml="http://www.workday.com/ns/model/1.0"
+  xmlns:wd="urn:com.workday/bsvc" xmlns:nyw="urn:com.netyourwork/aod"><wd:Employee_Review_Save_for_Later
+  Ref="<n>/wd:Employee_Review_Save_for_Later" Replaced=""><V>1</V></…></wml:Change_Summary>`
+  → the section page again, Save for Later `value: true`, the descriptor
+  selected. Nothing else is sent; a fresh read shows it held. Workday itself
+  flips the hidden "Override Calculated Rating" to Yes on the first save.
+- Moving between sections in the browser sends `_eventId_cancel=Cancel` on
+  the section left, then GETs the next. The server leaves its flows to expire.
+- The page also autosaves after 30 s of inactivity (client-side timer).
+
+**Submit** is the toolbar flow: `_eventId_add=<barId>`, `<barId>=934$20`,
+`934$20_DID=Submit`, `934$20_IID=934$20`, then `_eventId_submit=<body.id>`
+— the request write's pattern. Not captured on this form: the form asks that
+nothing be submitted until final, and an early submit must be sent back.
+
+Verified live 2026-12-01 through `workday_update_manager_evaluation` (save
+only): Overall Performance Leading → Performing → Leading, each read back, the
+task still in the inbox.
+
 ## Session-expiry detection
 
 An expired session bounces to the IdP. The client flags sign-out when the final

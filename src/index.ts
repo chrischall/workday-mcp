@@ -32,6 +32,7 @@ import { registerRequestTools } from './tools/requests.js';
 import { registerBenefitTools } from './tools/benefits.js';
 import { registerReportTools } from './tools/reports.js';
 import { registerFeedbackTools } from './tools/feedback.js';
+import { registerEvaluationTools } from './tools/evaluation.js';
 import { VERSION } from './version.js';
 
 // Normalized once and shared with the client, so the bridge subdomain and the
@@ -69,6 +70,7 @@ await runMcp({
     (server) => registerBenefitTools(server, client),
     (server) => registerReportTools(server, client),
     (server) => registerFeedbackTools(server, client),
+    (server) => registerEvaluationTools(server, client),
   ],
   banner:
     `[workday-mcp] v${VERSION} — WebSocket bridge via @fetchproxy/server on 127.0.0.1:${port ?? 37149}. ` +
