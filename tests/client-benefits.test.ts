@@ -308,7 +308,7 @@ describe('getBenefitEnrollment', () => {
       instructions: 'Choose new plans or re-enroll in the plans you currently have.',
       status: 'Awaiting Action',
     });
-    expect(res.elected.map((e) => [e.plan, e.youPay])).toEqual([
+    expect(res.elected!.map((e) => [e.plan, e.youPay])).toEqual([
       ['USA Medical - Acme HSA Plan', '$110.00'],
       ['USA Vision - Acme Vision', '$7.00'],
       ['USA Basic Life - 2X', undefined],

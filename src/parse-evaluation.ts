@@ -15,12 +15,13 @@
  * readers do return the page's `flowExecutionKey` and field ids — the write
  * path needs them — and the client never hands those to a caller.
  */
+import { asString, isRecord as isObj } from '@chrischall/mcp-utils';
 import { readPlainText, readRichText } from './rich-text.js';
 
 type Obj = Record<string, unknown>;
 
-const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+/** A non-blank string, trimmed (the shared narrowing). */
+const str = (v: unknown): string | undefined => asString(v, { trim: true });
 const isHidden = (n: Obj): boolean => n.hideAdvice === 'ALWAYS';
 
 /** Every object in a widget tree, depth-first (bounded). */

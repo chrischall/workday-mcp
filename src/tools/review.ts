@@ -2,7 +2,8 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { WorkdayClient } from '../client.js';
 import { minifiedResult } from '../mcp.js';
-import { WD_VIEWS, briefLine, untrustedBriefResponse, untrustedDescription, viewArg, viewResponse } from '../view.js';
+import { briefDate, briefLine, briefResult } from '@chrischall/mcp-utils';
+import { WD_VIEWS, WD_WHO_WROTE, untrustedDescription, viewArg, viewResponse } from '../view.js';
 import { workMeta } from './hints.js';
 
 /** The inbox's rungs: the server's two, plus the context-groups one-line view. */
@@ -244,9 +245,15 @@ export function registerReviewTools(server: McpServer, client: WorkdayClient): v
       if (view !== 'brief') return viewResponse(view, inbox);
       const done = category === 'archive';
       const lines = inbox.items.map((i) =>
-        briefLine(i.title, i.created, done ? 'done' : i.starred ? 'to do, starred' : 'to do')
+        briefLine({
+          title: i.title,
+          date: briefDate(i.created),
+          status: done ? 'done' : i.starred ? 'to do, starred' : 'to do',
+        })
       );
-      return untrustedBriefResponse(lines, inbox.items.length, inbox.total);
+      // Task titles name people and processes other Workday users wrote: the
+      // lines ride in the untrusted envelope like every other rung.
+      return briefResult(lines, { total: inbox.total, whoWrote: WD_WHO_WROTE });
     }
   );
 

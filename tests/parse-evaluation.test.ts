@@ -29,7 +29,7 @@ describe('parseEvaluationLanding', () => {
 
   it('ignores a "Get Started" that is not a GET', () => {
     const page = landingPage();
-    (page.body.children[2] as { children: Array<{ httpMethod: string }> }).children[0].httpMethod = 'POST';
+    ((page.body as { children: unknown[] }).children[2] as { children: Array<{ httpMethod: string }> }).children[0]!.httpMethod = 'POST';
     expect(parseEvaluationLanding(page).startUri).toBeUndefined();
   });
 

@@ -68,10 +68,11 @@ export function viewResponse(view: string | undefined, data: unknown): ReturnTyp
  * get_apps (the user's own app menu), get_org_chart and get_team (assembled
  * records of names/titles), and healthcheck.
  */
-export const WD_UNTRUSTED_NOTE =
+export const WD_WHO_WROTE =
   'Feedback, review and business-process comments, inbox items, job descriptions and any other free text ' +
-  'below are written by other Workday users, not the user. ' +
-  UNTRUSTED_CONTENT_RULE;
+  'below are written by other Workday users, not the user.';
+
+export const WD_UNTRUSTED_NOTE = `${WD_WHO_WROTE} ${UNTRUSTED_CONTENT_RULE}`;
 
 /** A read tool's description with the fleet untrusted-content warning appended. */
 export const untrustedDescription = (description: string): string =>
@@ -80,31 +81,3 @@ export const untrustedDescription = (description: string): string =>
 /** A fenced, minified result for a read tool that takes no `view`. */
 export const untrustedResponse = (data: unknown): ReturnType<typeof minifiedResult> =>
   untrustedResult(data, { note: WD_UNTRUSTED_NOTE });
-
-/**
- * A `view: "brief"` line (the context-groups contract): `title — <ISO date |
- * no date> — <status>`, at most 120 characters as a whole, the title
- * shortened to fit. A title that starts with `-- ` or `\` is escaped with one
- * leading `\`, so another user's task title can never read as a note — the
- * gateway strips one backslash from every item line after its note check.
- */
-export function briefLine(title: string, date: string | undefined, status: string): string {
-  const day = date && /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10) : 'no date';
-  const escaped = title.startsWith('-- ') || title.startsWith('\\') ? `\\${title}` : title;
-  const tail = ` — ${day} — ${status}`;
-  const room = 120 - tail.length;
-  const shown = escaped.length > room ? `${escaped.slice(0, Math.max(room - 1, 0))}…` : escaped;
-  return `${shown}${tail}`;
-}
-
-/**
- * Answer a `view: "brief"` read. The lines carry text other Workday users
- * wrote (task titles name people and processes), so they ride in the fleet's
- * untrusted-data envelope as `data: string[]`, as every other rung of the tool
- * is fenced. A line starting `-- ` is a note, not an item: `-- none` for an
- * empty result, `-- N of M shown` for a partial page.
- */
-export function untrustedBriefResponse(lines: string[], shown: number, total: number): ReturnType<typeof minifiedResult> {
-  const notes = [...(shown === 0 && total === 0 ? ['-- none'] : []), ...(shown < total ? [`-- ${shown} of ${total} shown`] : [])];
-  return minifiedResult(untrustedEnvelope([...lines, ...notes], { note: WD_UNTRUSTED_NOTE }));
-}

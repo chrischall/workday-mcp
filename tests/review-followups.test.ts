@@ -495,7 +495,7 @@ describe('minifiedResult (review: docblock still claimed JSON.stringify(data, nu
   // Pinned here so the corrected docblock is enforceable rather than just
   // re-worded.
   it('emits no formatting whitespace', () => {
-    const text = minifiedResult({ a: 1, b: [2, 3], c: { d: 4 } }).content[0].text as string;
+    const text = (minifiedResult({ a: 1, b: [2, 3], c: { d: 4 } }).content[0] as { text: string }).text;
     expect(text).toBe('{"a":1,"b":[2,3],"c":{"d":4}}');
     expect(text.split('\n')).toHaveLength(1);
   });
@@ -505,7 +505,7 @@ describe('minifiedResult (review: docblock still claimed JSON.stringify(data, nu
     // information, whitespace in a value is content. A minifier over the
     // serialised text would destroy the second while removing the first.
     const value = 'Line one.\n\n  Indented.   ';
-    const text = minifiedResult({ value }).content[0].text as string;
+    const text = (minifiedResult({ value }).content[0] as { text: string }).text;
     expect(JSON.parse(text).value).toBe(value);
   });
 });

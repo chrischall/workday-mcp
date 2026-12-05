@@ -2,7 +2,7 @@
   "name": "workday-mcp",
   "version": "1.9.0",
   "mcpName": "io.github.chrischall/workday-mcp",
-  "description": "Workday MCP server for Claude — developed and maintained by AI (Claude Code)",
+  "description": "Workday MCP server for Claude \u2014 developed and maintained by AI (Claude Code)",
   "author": "Claude Code (AI) <https://www.anthropic.com/claude>",
   "repository": {
     "type": "git",
@@ -33,15 +33,16 @@
   ],
   "scripts": {
     "build": "tsc --noEmit && npm run bundle",
-    "bundle": "node scripts/bundle.mjs",
+    "bundle": "mcp-utils-bundle",
     "dev": "node dist/bundle.js",
     "test": "npm run typecheck && vitest run",
     "test:watch": "vitest",
     "test:coverage": "npm run typecheck && vitest run --coverage",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.test.json",
+    "skills:check": "mcp-utils-skill-sections --check"
   },
   "dependencies": {
-    "@chrischall/mcp-utils": "^3.8.0",
+    "@chrischall/mcp-utils": "^3.13.0",
     "@fetchproxy/server": "^3.6.2",
     "@modelcontextprotocol/server": "^2.4.0",
     "zod": "^4.6.5"

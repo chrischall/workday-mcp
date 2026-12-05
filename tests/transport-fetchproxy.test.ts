@@ -39,3 +39,35 @@ describe('FetchproxyTransport.fetch retryOnTimeout pass-through', () => {
     expect('retryOnTimeout' in init).toBe(false);
   });
 });
+
+describe('FetchproxyTransport bridge port', () => {
+  // Passing 37149 explicitly would defeat @fetchproxy/server's own
+  // `FETCHPROXY_WS_PORT ?? 37149` default: an unset WORKDAY_WS_PORT must reach
+  // the shared factory as no port at all.
+  async function portsPassed(port?: number) {
+    vi.resetModules();
+    const seen: unknown[] = [];
+    vi.doMock('@chrischall/mcp-utils/fetchproxy', async (orig) => {
+      const real = await orig<typeof import('@chrischall/mcp-utils/fetchproxy')>();
+      return {
+        ...real,
+        createFetchproxyTransport: (opts: { port?: number }) => {
+          seen.push(opts.port);
+          return real.createFetchproxyTransport(opts as Parameters<typeof real.createFetchproxyTransport>[0]);
+        },
+      };
+    });
+    const mod = await import('../src/transport-fetchproxy.js');
+    new mod.FetchproxyTransport({ host: 'wd5.myworkday.com', version: '0.0.0', ...(port ? { port } : {}) });
+    vi.doUnmock('@chrischall/mcp-utils/fetchproxy');
+    return seen;
+  }
+
+  it('leaves the port to the bridge default when none is configured', async () => {
+    expect(await portsPassed()).toEqual([undefined]);
+  });
+
+  it('forwards an explicit WORKDAY_WS_PORT', async () => {
+    expect(await portsPassed(41_777)).toEqual([41_777]);
+  });
+});
