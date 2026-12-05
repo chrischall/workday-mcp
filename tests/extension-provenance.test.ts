@@ -27,11 +27,11 @@ describe('ContextMint Bridge install provenance', () => {
     expect(read(rel)).toContain('.sha256');
   });
 
-  // Safari is not installable yet (it ships inside the ContextMint app, which has
-  // no public download), so every surface that mentions it must steer to Chrome.
-  it.each(INSTALL_SURFACES)('%s steers Safari users to Chrome for now', (rel) => {
-    const text = read(rel);
-    if (/safari/i.test(text)) expect(text).toMatch(/use Chrome for now/i);
+  // ContextMint Bridge is listed in the Chrome Web Store and, for Safari, the
+  // App Store (contextmint-bridge README), so no surface may still say Safari
+  // is unavailable or that the zip is the only way in.
+  it.each(INSTALL_SURFACES)('%s does not call Safari unavailable', (rel) => {
+    expect(read(rel)).not.toMatch(/safari (is )?not available|use Chrome for now/i);
   });
 
   it('README points at fetchproxy’s own README, which links the new name', () => {

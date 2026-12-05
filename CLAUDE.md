@@ -125,9 +125,13 @@ See `docs/WORKDAY-API.md` for the captured endpoint shapes and the widget schema
   business-process bar (not yet exercised live). Any new write must follow
   that shape and be added to the explicit write allowlist in
   tests/tool-annotations.test.ts.
-- Version lives once in `src/version.ts` (`x-release-please-version`); don't
-  hand-bump — release-please owns it. `extra-files` in `release-please-config.json`
-  must list every version-bearing manifest.
+- **Shared kit first.** Tests use the `@chrischall/mcp-utils/test` kit (boot,
+  annotation, mint-hint, packaging, confirm helpers); build config extends its
+  tsconfig / vitest presets and bundles with `mcp-utils-bundle`. `npm run
+  typecheck` covers `tests/` too.
+- Versioning, the version-carrying files and server.json limits: see
+  `docs/fleet-conventions.md` in `chrischall/workflows` (`tests/packaging.test.ts`
+  and `tests/version-sync.test.ts` enforce them here).
 - Never commit secrets or captured tokens/cookies/values. `.env` is gitignored.
 
 <!-- pr-workflow:v3 -->
