@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestHarness } from '@chrischall/mcp-utils/test';
 import { WorkdayClient } from '../src/client.js';
 import { registerHealthcheckTools } from '../src/tools/healthcheck.js';
@@ -157,6 +157,21 @@ describe('_meta.mint hints', () => {
 
 describe('workday_get_inbox view "brief"', () => {
   const parse = (text: string) => JSON.parse(text) as { untrusted_content: boolean; note: string; data: string[] };
+  // Workday's createdDate is a UTC instant; the brief reads it as a calendar
+  // date in the USER's zone (MCP_USER_TZ). Pinned to UTC unless a test says otherwise.
+  beforeEach(() => vi.stubEnv('MCP_USER_TZ', 'UTC'));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("dates an item by the user's calendar day, not UTC's", async () => {
+    vi.stubEnv('MCP_USER_TZ', 'America/New_York');
+    const { text } = await setup(() => ({
+      total: 1,
+      data: [item('Evening task', 'Approve', '2026-09-01T02:00:00.000Z')],
+    }));
+    expect(parse(await text('workday_get_inbox', { view: 'brief' })).data).toEqual([
+      'Evening task — 2026-08-31 — to do',
+    ]);
+  });
 
   it('answers one line per item inside the untrusted-data envelope', async () => {
     const { text } = await setup(() => ({

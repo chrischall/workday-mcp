@@ -15,6 +15,7 @@
 //   3. runMcp registers tools, prints the stderr banner, wires SIGINT/SIGTERM
 //      → client.close(), and connects stdio.
 import { runMcp, readEnvVar } from '@chrischall/mcp-utils';
+import { FETCHPROXY_DEFAULT_PORT } from '@chrischall/mcp-utils/fetchproxy';
 import {
   WorkdayClient,
   WorkdayConfigError,
@@ -39,7 +40,9 @@ import { VERSION } from './version.js';
 // client's off-host sign-out check agree on the same bare hostname.
 const host = normalizeHost(readEnvVar('WORKDAY_HOST'));
 // An invalid port must not crash boot or reach the transport as NaN: fall back
-// to the default bridge port and surface the error on the first tool call.
+// to the bridge's default port and surface the error on the first tool call.
+// (Local parsePort, not mcp-utils' readPortEnv: that one falls back silently,
+// and a typo'd port would then go unreported.)
 let port: number | undefined;
 let configError: WorkdayConfigError | undefined;
 try {
@@ -73,7 +76,7 @@ await runMcp({
     (server) => registerEvaluationTools(server, client),
   ],
   banner:
-    `[workday-mcp] v${VERSION} — WebSocket bridge via @fetchproxy/server on 127.0.0.1:${port ?? 37149}. ` +
+    `[workday-mcp] v${VERSION} — WebSocket bridge via @fetchproxy/server on 127.0.0.1:${port ?? FETCHPROXY_DEFAULT_PORT}. ` +
     `Install ContextMint Bridge — the fetchproxy browser extension, renamed; source at ` +
     `https://github.com/nullnet-app/contextmint-bridge, verify release zips with their .sha256 — ` +
     `sign into https://${host}, and set WORKDAY_TENANT to your tenant slug. ` +

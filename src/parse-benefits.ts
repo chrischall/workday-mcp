@@ -11,13 +11,14 @@
  * Shapes captured live in 2026-11 (annual enrollment); see
  * docs/WORKDAY-API.md, "Benefits and open enrollment".
  */
+import { asString, isRecord as isObj } from '@chrischall/mcp-utils';
 import { stripHtml, type WorkdayGrid } from './parse.js';
 import { readRichText } from './rich-text.js';
 
 type Obj = Record<string, unknown>;
 
-const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+/** A non-blank string, trimmed (the shared narrowing). */
+const str = (v: unknown): string | undefined => asString(v, { trim: true });
 
 /** Depth-first walk over every object in a widget tree (bounded). */
 function eachNode(root: unknown, visit: (node: Obj) => void, maxDepth = 60): void {

@@ -5,11 +5,9 @@
 // `sessionSecureToken` cannot ride out. The flow key is returned for the
 // client to post back and is never put into tool output.
 
-type Obj = Record<string, unknown>;
+import { isRecord as isObj } from '@chrischall/mcp-utils';
 
-function isObj(v: unknown): v is Obj {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
+type Obj = Record<string, unknown>;
 
 function str(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;

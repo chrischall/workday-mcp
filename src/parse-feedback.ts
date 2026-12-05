@@ -4,15 +4,12 @@
 // widgets they recognise and never walk the envelope wholesale. Field ids are
 // PER PAGE LOAD, so a write must use the ids of the page it just opened.
 
+import { isRecord as isObj } from '@chrischall/mcp-utils';
 import { escapeHtml } from '@chrischall/mcp-utils/rich';
 import { stripHtml } from './parse.js';
 import { toWorkdayHtml } from './rich-text.js';
 
 type Obj = Record<string, unknown>;
-
-function isObj(v: unknown): v is Obj {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
 
 function str(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;

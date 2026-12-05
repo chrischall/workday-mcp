@@ -22,6 +22,7 @@
 // widget VALUES is a different axis: `WorkdayClient.getTask` runs the tree
 // through `redactTree` (src/redact.ts) before it reaches this parser.
 
+import { asString, isRecord as isObj } from '@chrischall/mcp-utils';
 import { readPlainText, readRichText } from './rich-text.js';
 import { REDACTED } from './redact.js';
 
@@ -212,13 +213,8 @@ export interface WorkdayApp {
 
 type Obj = Record<string, unknown>;
 
-function isObj(v: unknown): v is Obj {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-function str(v: unknown): string | undefined {
-  return typeof v === 'string' ? v : undefined;
-}
+/** Any string, empty included (the shared narrowing, Workday's labels kept as given). */
+const str = (v: unknown): string | undefined => asString(v, { allowEmpty: true });
 
 /**
  * Workday rich text as plain text, paragraph breaks kept — for labels, prompts

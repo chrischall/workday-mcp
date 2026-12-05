@@ -44,8 +44,6 @@ export {
 };
 export type { BridgeError };
 
-const DEFAULT_PORT = 37_149;
-
 const DEBUG = process.env.WORKDAY_DEBUG === '1';
 
 function log(...args: unknown[]): void {
@@ -67,10 +65,12 @@ export interface FetchproxyTransportOptions {
 
 export class FetchproxyTransport implements WorkdayTransport {
   private readonly inner: FetchproxyVerbTransport;
-  private readonly port: number;
+  /** The configured port, or `undefined` for @fetchproxy/server's own
+   *  `FETCHPROXY_WS_PORT ?? 37149` default (never hard-coded here). */
+  private readonly port: number | undefined;
 
   constructor(opts: FetchproxyTransportOptions) {
-    this.port = opts.port ?? DEFAULT_PORT;
+    this.port = opts.port;
     const { domain, subdomain } = splitHost(opts.host);
     this.inner = createFetchproxyTransport<FetchproxyVerbTransport>({
       port: this.port,
