@@ -1,35 +1,46 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTestHarness } from '@chrischall/mcp-utils/test';
+import { createTestHarness, expectMintHintContract, listRegisteredTools, mintHintReport } from '@chrischall/mcp-utils/test';
 import { WorkdayClient } from '../src/client.js';
-import { registerHealthcheckTools } from '../src/tools/healthcheck.js';
-import { registerAppsTools } from '../src/tools/apps.js';
-import { registerTaskTools } from '../src/tools/task.js';
-import { registerPeopleTools } from '../src/tools/people.js';
-import { registerRawTools } from '../src/tools/raw.js';
-import { registerReviewTools } from '../src/tools/review.js';
-import { registerRequestTools } from '../src/tools/requests.js';
-import { registerBenefitTools } from '../src/tools/benefits.js';
-import { registerReportTools } from '../src/tools/reports.js';
-import { registerFeedbackTools } from '../src/tools/feedback.js';
-import { registerEvaluationTools } from '../src/tools/evaluation.js';
 import type { BridgeProbeResult, BridgeStatus, FetchInit, FetchResult, WorkdayTransport } from '../src/transport.js';
+import { REGISTRARS, registerAll } from './registered-tools.js';
 
 /**
  * Context-group hints (mcp-host's `_meta.mint` contract), asserted against the
- * SERVED tool list rather than a hand-kept table, so a new tool without a hint
- * fails here.
+ * SERVED tool list with the mcp-utils /test kit, so a new tool without a hint
+ * fails here. The intent table below is this server's decision; the kit
+ * checks the contract's rules.
  */
-type Listed = {
-  name: string;
-  annotations?: { readOnlyHint?: boolean };
-  inputSchema: { properties?: Record<string, { enum?: unknown[] }> };
-  _meta?: { mint?: Record<string, any> };
+const EXPECTED_BY_INTENT: Record<string, string[]> = {
+  'whats-due': ['workday_get_inbox'],
+  lookup: [
+    'workday_get_apps',
+    'workday_get_benefit_enrollment',
+    'workday_get_benefits',
+    'workday_get_dashboard',
+    'workday_get_feedback',
+    'workday_get_feedback_status',
+    'workday_get_manager_evaluation',
+    'workday_get_my_profile',
+    'workday_get_my_requests',
+    'workday_get_org_chart',
+    'workday_get_request',
+    'workday_get_request_form',
+    'workday_get_reviews',
+    'workday_get_task',
+    'workday_get_team',
+    'workday_get_team_snapshot',
+    'workday_get_worker',
+    'workday_get_worker_task',
+    'workday_open_app',
+    'workday_run_report',
+  ],
+  send: ['workday_give_feedback', 'workday_request_feedback'],
+  change: ['workday_update_benefit_enrollment', 'workday_update_manager_evaluation', 'workday_update_request'],
+  other: ['workday_fetch', 'workday_graphql'],
 };
 
-const DOMAINS = ['school', 'home', 'work', 'family', 'health', 'money', 'travel', 'food'];
-const INTENTS = ['whats-new', 'whats-due', 'whats-on', 'lookup', 'turn-on-off', 'send', 'change', 'other'];
-const KEYS = ['domain', 'intent', 'canonical', 'subject', 'when', 'aliases'];
-const CANONICAL_INTENTS = ['whats-new', 'whats-due', 'whats-on'];
+const sorted = (r: Record<string, string[]>): Record<string, string[]> =>
+  Object.fromEntries(Object.keys(r).sort().map((k) => [k, [...r[k]!].sort()]));
 
 const bootConfig = {
   appRoot: JSON.stringify({ homeUri: '/acme/d/home.htmld', sessionSecureToken: 'TOKEN' }),
@@ -74,84 +85,37 @@ afterEach(async () => {
 
 async function setup(inbox: (init: FetchInit) => unknown = () => ({ total: 0, data: [] })) {
   const client = new WorkdayClient({ transport: new RoutingTransport(inbox), tenant: 'acme' });
-  const h = await createTestHarness((s) => {
-    registerHealthcheckTools(s, client);
-    registerAppsTools(s, client);
-    registerTaskTools(s, client);
-    registerPeopleTools(s, client);
-    registerRawTools(s, client);
-    registerReviewTools(s, client);
-    registerRequestTools(s, client);
-    registerBenefitTools(s, client);
-    registerReportTools(s, client);
-    registerFeedbackTools(s, client);
-    registerEvaluationTools(s, client);
-  });
+  const h = await createTestHarness((s) => registerAll(s, client));
   close = () => h.close();
-  const tools = (await h.client.listTools()).tools as Listed[];
   const text = async (name: string, args: Record<string, unknown>): Promise<string> => {
     const r = (await h.client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> };
     return r.content[0]!.text;
   };
-  return { tools, text };
+  return { text };
 }
 
 describe('_meta.mint hints', () => {
-  it('every tool except the healthcheck carries domain "work" and a valid intent in the contract shape', async () => {
-    const { tools } = await setup();
-    expect(tools.length).toBe(29);
-    for (const t of tools) {
-      if (t.name.endsWith('_healthcheck')) continue;
-      const m = t._meta?.mint;
-      expect(m, t.name).toBeDefined();
-      expect(Object.keys(m!).every((k) => KEYS.includes(k)), t.name).toBe(true);
-      expect(DOMAINS).toContain(m!.domain);
-      expect(m!.domain, t.name).toBe('work');
-      expect(INTENTS, t.name).toContain(m!.intent);
-      if (m!.aliases) {
-        expect(m!.aliases.length, t.name).toBeLessThanOrEqual(8);
-        for (const a of m!.aliases) {
-          expect(a.length, t.name).toBeLessThanOrEqual(40);
-          expect(a, t.name).toBe(a.toLowerCase());
-        }
-      }
-      const props = t.inputSchema.properties ?? {};
-      if (m!.subject) expect(props, t.name).toHaveProperty(m!.subject);
-      if (m!.when) {
-        expect(props, t.name).toHaveProperty(m!.when.start);
-        expect(props, t.name).toHaveProperty(m!.when.end);
-      }
-    }
+  it('every tool but the healthcheck carries a valid "work" hint', async () => {
+    const tools = await listRegisteredTools(REGISTRARS);
+    expect(tools).toHaveLength(29);
+    expectMintHintContract(tools, { prefix: 'workday', domain: 'work' });
   });
 
-  it('marks canonical only on a read, only on whats-new/due/on, and at most once per intent', async () => {
-    const { tools } = await setup();
-    const canonical = tools.filter((t) => t._meta?.mint?.canonical);
-    for (const t of canonical) {
-      expect(t._meta!.mint!.canonical).toBe(true);
-      expect(t.annotations?.readOnlyHint, t.name).toBe(true);
-      expect(CANONICAL_INTENTS, t.name).toContain(t._meta!.mint!.intent);
-      expect(t.inputSchema.properties?.view?.enum, t.name).toContain('brief');
-    }
-    for (const intent of CANONICAL_INTENTS) {
-      expect(canonical.filter((t) => t._meta!.mint!.intent === intent).length, intent).toBeLessThanOrEqual(1);
-    }
-    expect(canonical.map((t) => t.name)).toEqual(['workday_get_inbox']);
+  it('declares the intents this server decided on', async () => {
+    const report = mintHintReport(await listRegisteredTools(REGISTRARS), { prefix: 'workday', domain: 'work' });
+    expect(sorted(report.byIntent)).toEqual(sorted(EXPECTED_BY_INTENT));
   });
 
-  it('the inbox is the canonical "what is due at work" read, with no subject (one person, nothing to list)', async () => {
-    const { tools } = await setup();
-    const m = tools.find((t) => t.name === 'workday_get_inbox')?._meta?.mint;
+  it('the inbox is the one canonical read — "what is due at work" — with a brief view and no subject', async () => {
+    const tools = await listRegisteredTools(REGISTRARS);
+    expect(mintHintReport(tools, { prefix: 'workday', domain: 'work' }).canonical).toEqual(['workday_get_inbox']);
+    const inbox = tools.find((t) => t.name === 'workday_get_inbox')!;
+    const m = (inbox._meta as { mint?: Record<string, unknown> } | undefined)?.mint;
     expect(m).toMatchObject({ domain: 'work', intent: 'whats-due', canonical: true });
     expect(m).not.toHaveProperty('subject');
     expect(m).not.toHaveProperty('when');
-  });
-
-  it('the one write is a change, never canonical', async () => {
-    const { tools } = await setup();
-    const m = tools.find((t) => t.name === 'workday_update_request')?._meta?.mint;
-    expect(m).toMatchObject({ domain: 'work', intent: 'change' });
-    expect(m).not.toHaveProperty('canonical');
+    const view = (inbox.inputSchema as { properties?: Record<string, { enum?: unknown[] }> }).properties?.view;
+    expect(view?.enum).toContain('brief');
   });
 });
 
