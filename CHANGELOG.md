@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.9.1](https://github.com/chrischall/workday-mcp/compare/v1.9.0...v1.9.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* adopt mcp-utils 3.13 shared kit (brief view, mint hints, bridge port) ([#222](https://github.com/chrischall/workday-mcp/issues/222)) ([df4f921](https://github.com/chrischall/workday-mcp/commit/df4f921e62396011dfb8d4950db0c04740abd0a5))
+* **deps:** Bump the production-dependencies group with 2 updates ([#223](https://github.com/chrischall/workday-mcp/issues/223)) ([57188c4](https://github.com/chrischall/workday-mcp/commit/57188c4fbbee239c9742b5f747180369f12f195c))
+* **deps:** Bump the security group across 1 directory with 2 updates ([#218](https://github.com/chrischall/workday-mcp/issues/218)) ([688e0f2](https://github.com/chrischall/workday-mcp/commit/688e0f2d03fba60deb7d2278c362c89e9dcf74c0))
+
 ## [1.9.0](https://github.com/chrischall/workday-mcp/compare/v1.8.0...v1.9.0) (2026-12-01)
 
 
