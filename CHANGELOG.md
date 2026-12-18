@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.10.0](https://github.com/chrischall/workday-mcp/compare/v1.9.1...v1.10.0) (2026-12-18)
+
+
+### Features
+
+* **absence:** read absence requests awaiting you, and approve, deny or send them back ([#227](https://github.com/chrischall/workday-mcp/issues/227)) ([5779f61](https://github.com/chrischall/workday-mcp/commit/5779f6103c7af2b675418a47a6612dbba07a8a84))
+
+
+### Bug Fixes
+
+* **absence:** approve from the live review page, whose Deny and Send Back popups hid its Approve button ([#229](https://github.com/chrischall/workday-mcp/issues/229)) ([38e5371](https://github.com/chrischall/workday-mcp/commit/38e5371fbdd27cb79aee789daf1488e55e1aacce))
+
 ## [1.9.1](https://github.com/chrischall/workday-mcp/compare/v1.9.0...v1.9.1) (2026-12-18)
 
 
