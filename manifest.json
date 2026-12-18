@@ -187,6 +187,14 @@
     {
       "name": "workday_update_manager_evaluation",
       "description": "Write. Set the performance descriptors on a manager evaluation and Save for Later (default) or Submit — confirmation-gated, verified by re-read"
+    },
+    {
+      "name": "workday_get_absence_request",
+      "description": "List the absence (time off) requests awaiting your review, or read one: dates, total, balance, previous requests, process history and the actions the page offers. Read-only"
+    },
+    {
+      "name": "workday_review_absence_request",
+      "description": "Write. Approve, deny or send back one absence request — confirmation-gated, refuses any action the live page does not offer, verified by re-read. Not yet exercised live"
     }
   ]
 }

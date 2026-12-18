@@ -13,6 +13,7 @@ import { REGISTRARS, registerAll } from './registered-tools.js';
 const EXPECTED_BY_INTENT: Record<string, string[]> = {
   'whats-due': ['workday_get_inbox'],
   lookup: [
+    'workday_get_absence_request',
     'workday_get_apps',
     'workday_get_benefit_enrollment',
     'workday_get_benefits',
@@ -35,7 +36,12 @@ const EXPECTED_BY_INTENT: Record<string, string[]> = {
     'workday_run_report',
   ],
   send: ['workday_give_feedback', 'workday_request_feedback'],
-  change: ['workday_update_benefit_enrollment', 'workday_update_manager_evaluation', 'workday_update_request'],
+  change: [
+    'workday_review_absence_request',
+    'workday_update_benefit_enrollment',
+    'workday_update_manager_evaluation',
+    'workday_update_request',
+  ],
   other: ['workday_fetch', 'workday_graphql'],
 };
 
@@ -97,7 +103,7 @@ async function setup(inbox: (init: FetchInit) => unknown = () => ({ total: 0, da
 describe('_meta.mint hints', () => {
   it('every tool but the healthcheck carries a valid "work" hint', async () => {
     const tools = await listRegisteredTools(REGISTRARS);
-    expect(tools).toHaveLength(29);
+    expect(tools).toHaveLength(31);
     expectMintHintContract(tools, { prefix: 'workday', domain: 'work' });
   });
 

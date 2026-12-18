@@ -62,6 +62,20 @@ import {
   type EvaluationSection,
 } from './parse-evaluation.js';
 import {
+  ABSENCE_ACTION_LABELS,
+  absenceEmployee,
+  isAwaiting,
+  parseAbsenceActions,
+  parseAbsenceDetails,
+  type AbsenceAction,
+  type AbsenceActions,
+  type AbsenceControls,
+  type AbsenceDate,
+  type AbsenceDetails,
+  type AbsenceHistoryStep,
+  type AbsenceOfferedAction,
+} from './parse-absence.js';
+import {
   parseDashboardTab,
   parseDashboardTabs,
   parseReportErrors,
@@ -528,6 +542,76 @@ export interface ManagerEvaluationResult {
   status: 'open' | 'submitted';
   verified: boolean;
   verification: string;
+}
+
+/** An absence request awaiting your review, from your inbox. */
+export interface AbsenceRequestListItem {
+  employee: string;
+  title: string;
+  created?: string;
+  /** The inbox task's page — what the absence tools take. */
+  uri: string;
+  detailsUri?: string;
+}
+
+export interface AbsenceRequest extends Partial<AbsenceRequestListItem>, AbsenceDetails {
+  employee: string;
+  /** Whether it is in your inbox for review now. */
+  awaitingYou: boolean;
+  /** The status of the step still waiting, else of the last step read. */
+  status?: string;
+  /** The buttons the page offers you. */
+  actions: AbsenceOfferedAction[];
+  controls?: AbsenceControls;
+}
+
+/** A decision planned against a FRESH read — see `planAbsenceReview`. */
+export interface AbsenceReviewPlan {
+  /** The inbox item the plan was read from. */
+  item: AbsenceRequestListItem;
+  preview: {
+    employee: string;
+    action: AbsenceAction;
+    title: string;
+    dates: AbsenceDate[];
+    types: string[];
+    /** "not shown" when an amount could not be read; see `rows` then. */
+    total: string;
+    rows?: Array<Record<string, string>>;
+    comment?: string;
+  };
+  /** A hash of the request as read — rotates if any of it changes. */
+  revision: string;
+}
+
+export interface AbsenceReviewResult {
+  employee: string;
+  action: AbsenceAction;
+  /** The reviewed step's status on a re-read. */
+  stepStatus?: string;
+  awaitingYou?: boolean;
+  processHistory: AbsenceHistoryStep[];
+  verified: boolean;
+  verification: string;
+}
+
+/** An absence request's review page, and the process's "View Event" page. */
+const ABSENCE_PAGES = /\/inst\/[^/]+\/rel-task\/2997\$(697|3463)\.htmld$/;
+
+/** How a decided step's status is expected to read. ASSUMED, not captured:
+ *  used only to notice a status that names a DIFFERENT decision. */
+const ABSENCE_OUTCOMES: Record<AbsenceAction, RegExp> = {
+  approve: /approved/i,
+  deny: /denied/i,
+  send_back: /sent back/i,
+};
+
+interface LoadedAbsence {
+  item: Partial<AbsenceRequestListItem> & { employee: string };
+  awaitingYou: boolean;
+  status?: string;
+  details: AbsenceDetails;
+  form?: AbsenceActions;
 }
 
 const DEFAULT_CRAWL_DEPTH = 1;
@@ -3404,6 +3488,303 @@ export class WorkdayClient {
       verification: wrong.length
         ? `Re-read the evaluation: ${wrong.map((c) => `${c.section} reads "${after.descriptors[c.section] ?? 'empty'}"`).join(', ')} — not what was saved.`
         : 'Re-read the evaluation: every changed descriptor reads back as saved, and it is still in your inbox (saved for later, not submitted).',
+    };
+  }
+
+  /** The inbox items of one category that are absence requests. */
+  private async absenceItems(
+    category: InboxCategory
+  ): Promise<{ items: Array<AbsenceRequestListItem & { task?: string }>; incomplete?: { shown: number; total: number } }> {
+    const { total, items } = await this.getInbox(category);
+    return {
+      items: items
+        .filter((i) => i.uri && (/^request time off$/i.test(i.type ?? '') || /^absence request\b/i.test(i.title)))
+        .map((i) => ({
+          employee: absenceEmployee(i.title),
+          title: i.title,
+          ...(i.created ? { created: i.created } : {}),
+          uri: i.uri as string,
+          ...(i.detailsUri ? { detailsUri: i.detailsUri } : {}),
+          ...(i.task ? { task: i.task } : {}),
+        })),
+      ...(total > items.length ? { incomplete: { shown: items.length, total } } : {}),
+    };
+  }
+
+  /** The absence requests awaiting YOUR review: the inbox's "Review" tasks.
+   *  `incomplete` says Workday sent only part of the inbox. */
+  async listAbsenceRequests(): Promise<{
+    requests: AbsenceRequestListItem[];
+    incomplete?: { shown: number; total: number };
+  }> {
+    const { items, incomplete } = await this.absenceItems('actions');
+    return {
+      requests: items.filter((i) => /^review$/i.test(i.task ?? '')).map(({ task: _task, ...item }) => item),
+      ...(incomplete ? { incomplete } : {}),
+    };
+  }
+
+  /** The one absence request `which` names, among those given. Undefined for
+   *  none; several are refused with each candidate's uri. */
+  private matchAbsence(open: AbsenceRequestListItem[], which: string): AbsenceRequestListItem | undefined {
+    const w = which.trim();
+    let hits: AbsenceRequestListItem[];
+    if (w.startsWith('/')) {
+      hits = open.filter((e) => e.uri === w || e.detailsUri === w);
+    } else {
+      const parts = w.split(/\s+/).filter(Boolean);
+      if (!parts.length) throw new Error('Give the employee\'s name, or the request\'s inbox uri.');
+      const exact = open.filter((e) => e.employee.toLowerCase() === w.toLowerCase());
+      hits = exact.length ? exact : open.filter((e) => wordsStartWith(e.employee, parts));
+    }
+    if (hits.length <= 1) return hits[0];
+    throw new Error(
+      `"${w}" matches more than one absence request: ` +
+        `${hits.map((e) => `${e.employee}${e.created ? `, received ${e.created.slice(0, 10)}` : ''} (${e.uri})`).join(' | ')}. ` +
+        'Use the full name, or the uri of the one you mean.'
+    );
+  }
+
+  /** An absence request and everything its pages show. GETs only. Awaiting
+   *  you means Workday has it in your inbox for review; otherwise your
+   *  archive, or the page itself, says what became of it. `known` is the
+   *  request as an earlier read found it, for one that has since left both. */
+  private async loadAbsence(which: string, known?: AbsenceRequestListItem): Promise<LoadedAbsence> {
+    let w = which.trim();
+    if (/^https?:\/\//i.test(w)) {
+      const url = new URL(w);
+      if (url.host !== this.host) throw new Error(`${url.host} is not your Workday host (${this.host}).`);
+      w = url.pathname;
+    }
+    if (w.startsWith('/')) w = this.resolvePath(w.replace(/%24/g, '$'));
+    const { requests, incomplete } = await this.listAbsenceRequests();
+    const open = this.matchAbsence(requests, w);
+    const item = open ?? this.matchAbsence((await this.absenceItems('archive')).items, w) ?? known;
+
+    if (open) {
+      // One GET for both readers: the buttons' ids belong to this page load.
+      const raw = await this.fetchJson(open.uri);
+      const details = parseAbsenceDetails(redactTree(raw, { maxDepth: TYPED_REDACT_MAX_DEPTH }));
+      if (open.detailsUri) {
+        const event = parseAbsenceDetails(await this.getRedacted(open.detailsUri));
+        if (event.processHistory.length) details.processHistory = event.processHistory;
+      }
+      return this.withAbsenceStatus({ item: open, awaitingYou: true, details, form: parseAbsenceActions(raw) });
+    }
+
+    const page = item ? (item.detailsUri ?? item.uri) : ABSENCE_PAGES.test(w) ? w : undefined;
+    const root = page ? await this.getRedacted(page) : undefined;
+    const title = root ? parseTask(root).title : undefined;
+    const details = root ? parseAbsenceDetails(root) : undefined;
+    const isAbsence =
+      !!item || /absence|time off/i.test([title, ...(details?.processHistory ?? []).map((s) => s.process)].join(' '));
+    if (!details || !isAbsence) {
+      throw new Error(
+        `No absence request for "${which.trim()}" in your inbox or its archive. Awaiting you: ` +
+          `${requests.map((r) => r.employee).join(' | ') || '(none)'}.` +
+          (incomplete ? ` Only ${incomplete.shown} of your ${incomplete.total} inbox items were searched.` : '')
+      );
+    }
+    return this.withAbsenceStatus({
+      item: item ?? { employee: absenceEmployee(title ?? 'unknown'), ...(title ? { title } : {}) },
+      awaitingYou: false,
+      details,
+    });
+  }
+
+  private withAbsenceStatus(loaded: LoadedAbsence): LoadedAbsence {
+    const steps = loaded.details.processHistory.filter((s) => s.status);
+    const status = (steps.find(isAwaiting) ?? steps.at(-1))?.status;
+    return { ...loaded, ...(status ? { status } : {}) };
+  }
+
+  /** Read one absence request — see `workday_get_absence_request`. */
+  async getAbsenceRequest(which: string, opts: { includeControls?: boolean } = {}): Promise<AbsenceRequest> {
+    const { item, awaitingYou, status, details, form } = await this.loadAbsence(which);
+    return {
+      employee: item.employee,
+      ...(item.title ? { title: item.title } : {}),
+      ...(item.created ? { created: item.created } : {}),
+      awaitingYou,
+      ...(status ? { status } : {}),
+      ...details,
+      actions: form?.actions ?? [],
+      ...(opts.includeControls && form ? { controls: form.controls } : {}),
+      ...(item.uri ? { uri: item.uri } : {}),
+      ...(item.detailsUri ? { detailsUri: item.detailsUri } : {}),
+    };
+  }
+
+  /** A FRESH read of a request, checked for one decision, with the handles
+   *  that make it. Throws — nothing sent — unless the request awaits you and
+   *  its page offers exactly that button. */
+  private async prepareAbsenceReview(
+    which: string,
+    action: AbsenceAction,
+    comment?: string,
+    known?: AbsenceRequestListItem
+  ) {
+    const label = ABSENCE_ACTION_LABELS[action];
+    const text = comment?.trim() || undefined;
+    if (action !== 'approve' && !text) throw new Error(`${label} needs a comment. Nothing was sent.`);
+    const { item, awaitingYou, status, details, form } = await this.loadAbsence(which, known);
+    const stop = (why: string): Error => new Error(`${why} Nothing was sent.`);
+    const who = `The absence request from ${item.employee}`;
+    if (!awaitingYou || !form || !item.uri) {
+      throw stop(`${who} no longer awaits you. Current status: ${status ?? 'not shown by Workday'}.`);
+    }
+    if (!status) throw stop(`${who} is in your inbox, but its step status could not be read.`);
+    const step = details.processHistory.find(isAwaiting);
+    if (!step) throw stop(`${who} no longer awaits you. Current status: ${status}.`);
+    if (details.incomplete) {
+      throw stop(`Workday sent only ${details.incomplete.shown} of ${details.incomplete.total} rows of this request. Review it in your browser.`);
+    }
+    if (!details.dates.length) throw stop(`The dates of the absence request from ${item.employee} could not be read. Review it in your browser.`);
+    const press = form.press[action];
+    if (!press) {
+      const offered = form.actions.find((a) => a.action === action);
+      throw stop(
+        (offered
+          ? `This server cannot press ${label} on this page: ${offered.why}.`
+          : `The page does not offer ${label}. It shows: ${form.actions.map((a) => a.label).join(' | ') || 'no buttons'}.`) +
+          ' Decide it in your browser; `workday_get_absence_request` with `includeControls: true` shows the raw widgets.'
+      );
+    }
+    if (text && !form.comment) throw stop('The page has no single comment field this server can fill, so the comment cannot be added.');
+    if (!text && form.comment?.required) throw stop(`Workday requires a comment to ${label.toLowerCase()} this request.`);
+
+    const { uri } = item;
+    const title = item.title ?? item.employee;
+    const plan: AbsenceReviewPlan = {
+      item: { ...item, title, uri },
+      preview: {
+        employee: item.employee,
+        action,
+        title,
+        dates: details.dates,
+        types: [...new Set(details.dates.flatMap((d) => (d.type ? [d.type] : [])))],
+        total: details.total ?? 'not shown',
+        ...(details.unparsedRows ? { rows: details.unparsedRows } : {}),
+        ...(text ? { comment: text } : {}),
+      },
+      revision: createHash('sha256')
+        .update(JSON.stringify([uri, title, press.label, press.valueIid, text ?? null, details.dates, details.unparsedRows ?? null, details.processHistory]))
+        .digest('hex'),
+    };
+    return { plan, press, step, history: details.processHistory, commentField: form.comment };
+  }
+
+  /** Plan a decision on one absence request. Sends nothing. */
+  async planAbsenceReview(which: string, action: AbsenceAction, comment?: string): Promise<AbsenceReviewPlan> {
+    return (await this.prepareAbsenceReview(which, action, comment)).plan;
+  }
+
+  /**
+   * Make a planned decision: re-read the request, refuse on any change, then
+   * the steps every captured business-process form uses — the comment
+   * (`_eventId_validate`), the button (`_eventId_add` on its bar), the commit
+   * (`_eventId_submit` of the page). Each step before the commit must come
+   * back as a clean change summary. The bar protocol was captured on
+   * requests, feedback and benefits; it has NOT been exercised on an absence
+   * request.
+   *
+   * Once the commit is sent this never throws: it reports what a re-read
+   * shows, so that an unclear outcome is not mistaken for "nothing happened".
+   *
+   * Callers MUST gate this behind `confirmWrite` with the plan's preview and
+   * revision — see `workday_review_absence_request`.
+   */
+  async applyAbsenceReview(plan: AbsenceReviewPlan): Promise<AbsenceReviewResult> {
+    const { employee, action, comment } = plan.preview;
+    const { plan: now, press, step, history, commentField } = await this.prepareAbsenceReview(
+      plan.item.uri,
+      action,
+      comment,
+      plan.item
+    );
+    if (now.revision !== plan.revision) {
+      throw new Error('The absence request changed since the preview, so nothing was sent. Preview it again.');
+    }
+    const flow = `/${this.tenant}/flowController.htmld`;
+    const steps: Array<Record<string, string>> = [];
+    if (comment && commentField) {
+      steps.push({
+        _eventId_validate: commentField.id,
+        [commentField.id]: commentField.rich ? feedbackHtml(comment) : comment,
+      });
+    }
+    steps.push({
+      _eventId_add: press.barId,
+      [press.barId]: press.valueIid,
+      [`${press.valueIid}_DID`]: press.label,
+      [`${press.valueIid}_IID`]: press.valueIid,
+    });
+    for (const s of steps) {
+      let res: unknown;
+      try {
+        res = await this.postForm(flow, { _flowExecutionKey: press.flowKey, ...s });
+      } catch (e) {
+        throw new Error(`Workday rejected a step before the commit, so nothing was submitted: ${messageOf(e)}`);
+      }
+      const errors = parseReportErrors(redactTree(res, { maxDepth: TYPED_REDACT_MAX_DEPTH }), []);
+      if (!isChangeSummary(res) || errors.length) {
+        throw new Error(
+          `Workday did not accept ${press.label}${errors.length ? `: ${errors.join(' ')}` : ''}. Nothing was submitted.`
+        );
+      }
+    }
+
+    let problem = '';
+    try {
+      const done = await this.postForm(flow, { _flowExecutionKey: press.flowKey, _eventId_submit: press.pageId });
+      const errors = parseReportErrors(redactTree(done, { maxDepth: TYPED_REDACT_MAX_DEPTH }), []);
+      if (errors.length) problem = ` Workday said: ${errors.join(' ')}`;
+      else if (hasSubmitBar(done)) problem = ' Workday sent the form back.';
+    } catch (e) {
+      problem = ` The submit did not answer cleanly: ${messageOf(e)}`;
+    }
+
+    let after: LoadedAbsence;
+    try {
+      after = await this.loadAbsence(plan.item.uri, plan.item);
+    } catch (e) {
+      return {
+        employee,
+        action,
+        processHistory: [],
+        verified: false,
+        verification:
+          `${press.label} was sent and may have gone through, but the request could not be re-read (${messageOf(e)}). ` +
+          `Do not repeat it: check the request in Workday first.${problem}`,
+      };
+    }
+    // The step's rows now, less those it already had besides the waiting one
+    // (a request sent back earlier has been through the same step before).
+    const same = (s: AbsenceHistoryStep): boolean => s.step === step.step;
+    const earlier = history.filter((s) => same(s) && !isAwaiting(s)).map((s) => JSON.stringify(s));
+    const rows = after.details.processHistory.filter((s) => {
+      if (!same(s)) return false;
+      const i = earlier.indexOf(JSON.stringify(s));
+      if (i >= 0) earlier.splice(i, 1);
+      return i < 0;
+    });
+    const stepStatus = (rows.find(isAwaiting) ?? rows.at(-1))?.status;
+    const other = (Object.keys(ABSENCE_OUTCOMES) as AbsenceAction[]).some(
+      (a) => a !== action && ABSENCE_OUTCOMES[a].test(stepStatus ?? '')
+    );
+    const verified = !after.awaitingYou && !!stepStatus && !rows.some(isAwaiting) && !other;
+    return {
+      employee,
+      action,
+      ...(stepStatus ? { stepStatus } : {}),
+      awaitingYou: after.awaitingYou,
+      processHistory: after.details.processHistory,
+      verified,
+      verification: after.awaitingYou
+        ? `The request STILL awaits you after ${press.label} — check it in your browser before trying again.${problem}`
+        : verified
+          ? `Re-read the request: it left your inbox and the step now reads "${stepStatus}".${problem}`
+          : `The request left your inbox, but the step reads "${stepStatus ?? 'nothing'}" — check it in your browser.${problem}`,
     };
   }
 

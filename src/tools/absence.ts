@@ -1,0 +1,115 @@
+import type { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
+import {
+  CONFIRM_FLOW_SENTENCE,
+  CONFIRM_INJECTION_RULE,
+  confirmTokenParam,
+  confirmWrite,
+} from '@chrischall/mcp-utils';
+import type { WorkdayClient } from '../client.js';
+import { ABSENCE_ACTION_LABELS } from '../parse-absence.js';
+import { untrustedDescription, untrustedResponse, viewArg, viewResponse } from '../view.js';
+import { workMeta } from './hints.js';
+
+const REQUEST = 'The employee\'s name (or part, e.g. "Avery"), or the inbox `uri` / `detailsUri`.';
+
+/**
+ * Absence requests waiting for your decision: read one, and — behind the
+ * fleet confirm gate — approve, deny or send it back.
+ *
+ * The write presses a button the live page itself offers, with the ids that
+ * page gives, and refuses when the page offers none it knows how to press.
+ * One request per call.
+ */
+export function registerAbsenceTools(server: McpServer, client: WorkdayClient): void {
+  server.registerTool(
+    'workday_get_absence_request',
+    {
+      title: 'Read an absence request',
+      description: untrustedDescription(
+        'List the absence (time off) requests awaiting your review; or pass `request` to read one — the ' +
+          'employee, each date with type, amount and unit, the total, any balance shown, previous requests ' +
+          'with status, the process history, and the `actions` the page offers (`supported` says whether ' +
+          '`workday_review_absence_request` can press it). A request you already handled is read from your ' +
+          'inbox archive. Read-only.'
+      ),
+      _meta: workMeta('lookup', {
+        aliases: ['time off request', 'absence request', 'vacation request', 'pto approval', 'leave request'],
+      }),
+      annotations: {
+        title: 'Read an absence request',
+        readOnlyHint: true,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+      inputSchema: z.object({
+        view: viewArg(),
+        request: z.string().min(1).optional().describe(`${REQUEST} Omit to list.`),
+        includeControls: z
+          .boolean()
+          .default(false)
+          .describe(
+            'Add `controls`: the page\'s raw button, comment and toolbar widgets, secrets redacted. For working out ' +
+              'why an action is not supported.'
+          ),
+      }),
+    },
+    async ({ request, includeControls, view }) =>
+      viewResponse(
+        view,
+        request ? await client.getAbsenceRequest(request, { includeControls }) : await client.listAbsenceRequests()
+      )
+  );
+
+  server.registerTool(
+    'workday_review_absence_request',
+    {
+      title: 'Approve, deny or send back an absence request',
+      description:
+        'Approve, deny or send back ONE absence (time off) request awaiting your review. `comment` is required to ' +
+        'deny or send back. It presses the button the live Workday page offers and refuses, sending nothing, when ' +
+        'the page does not offer that action in a form this server knows, or the request no longer awaits you. ' +
+        'Afterwards the request is re-read to report the step\'s new status. ' +
+        `${CONFIRM_FLOW_SENTENCE} ${CONFIRM_INJECTION_RULE}`,
+      _meta: workMeta('change', {
+        aliases: ['approve time off', 'approve pto', 'deny time off', 'send back absence request', 'approve vacation'],
+      }),
+      annotations: {
+        title: 'Approve, deny or send back an absence request',
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      inputSchema: z.object({
+        request: z.string().min(1).describe(REQUEST),
+        action: z.enum(['approve', 'deny', 'send_back']).describe('The decision.'),
+        comment: z.string().optional().describe('Comment to the employee. Required for `deny` and `send_back`.'),
+        confirmToken: confirmTokenParam,
+      }),
+    },
+    async ({ request, action, comment, confirmToken }, ctx) => {
+      // Re-plan from a FRESH read on every call: a request that stopped
+      // awaiting the user fails here, before any token is honoured.
+      const plan = await client.planAbsenceReview(request, action, comment);
+      const gate = await confirmWrite(ctx, {
+        tool: 'workday_review_absence_request',
+        action: `absence.${action}`,
+        summary: `${ABSENCE_ACTION_LABELS[action]}: the absence request from ${plan.preview.employee}`,
+        account: `${client.host}/${client.tenant}`,
+        target: plan.item.uri,
+        revision: plan.revision,
+        payload: plan.preview,
+        args: { request, action, comment },
+        preview: {
+          warning:
+            'This decision is sent on in Workday and cannot be undone here. This server\'s absence review has not yet ' +
+            'been exercised against a live request.',
+        },
+        confirmToken,
+      });
+      if (gate) return gate;
+      return untrustedResponse(await client.applyAbsenceReview(plan));
+    }
+  );
+}

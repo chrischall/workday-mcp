@@ -13,6 +13,7 @@ import { registerBenefitTools } from '../src/tools/benefits.js';
 import { registerReportTools } from '../src/tools/reports.js';
 import { registerFeedbackTools } from '../src/tools/feedback.js';
 import { registerEvaluationTools } from '../src/tools/evaluation.js';
+import { registerAbsenceTools } from '../src/tools/absence.js';
 import type { BridgeProbeResult, BridgeStatus, WorkdayTransport } from '../src/transport.js';
 
 class StubTransport implements WorkdayTransport {
@@ -42,6 +43,7 @@ export function registerAll(server: McpServer, client = new WorkdayClient({ tran
   registerReportTools(server, client);
   registerFeedbackTools(server, client);
   registerEvaluationTools(server, client);
+  registerAbsenceTools(server, client);
 }
 
 export const REGISTRARS = (server: McpServer): void => registerAll(server);

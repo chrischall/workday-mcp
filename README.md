@@ -78,6 +78,8 @@ yourself, or check a release zip against the `.sha256` file published beside it
 | `workday_give_feedback` | **Write.** Give a colleague feedback, optionally with a badge and a `sharing` choice (`everyone` / `private` / `confidential`) — confirmation-token gated; the preview shows the recipient, badge and visibility as Workday resolved them, verified by re-read |
 | `workday_get_manager_evaluation` | Your open manager evaluations ("Complete Manager Evaluation" for your direct reports), or one in full: each section's saved descriptor, the descriptors offered, your comment, the employee's self-review, and the instructions with their deadlines. Read-only |
 | `workday_update_manager_evaluation` | **Write.** Set the performance descriptors (Goals, Beliefs, Overall Performance, …) on a manager evaluation and Save for Later (the default) or Submit — confirmation-token gated, verified by re-read. Submit has not yet been exercised live |
+| `workday_get_absence_request` | The absence (time off) requests awaiting your review, or one in full: each date with type and amount, the total, any balance shown, previous requests, process history, and the actions the page offers. `includeControls: true` adds the page's raw button widgets. Read-only |
+| `workday_review_absence_request` | **Write.** Approve, deny or send back one absence request (`comment` required to deny or send back) — confirmation-token gated, verified by re-read. Presses only a button the live page offers in a known form, and otherwise refuses. Not yet exercised live |
 | `workday_request_feedback` | **Write.** Ask colleagues for feedback on yourself, or (as a manager) on someone on your team or under you — Workday offers no peers or managers here — with a feedback template (its `[BLANK]`s filled in via `fill`) and/or your own questions, and `sharing: "confidential"` to keep the answers from the person they are about — confirmation-token gated; the preview lists every question |
 | `workday_fetch` | Raw `.htmld` read with secrets redacted — the escape hatch for pages the parser doesn't model yet |
 | `workday_graphql` | Read-only GraphQL against Workday's PEX surface (mutations refused). The only route to Inbox / search |
@@ -121,6 +123,19 @@ workday_get_manager_evaluation { evaluation: "Pat Doe" } → descriptors, option
 workday_update_manager_evaluation { evaluation: "Pat Doe", descriptors: { "Goals": "Performing" } }  → preview + confirmToken (save)
 ```
 
+### Absence requests
+
+```
+workday_get_absence_request                             → absence requests awaiting you
+workday_get_absence_request    { request: "Avery Stone" }  → dates, total, history, actions offered
+workday_review_absence_request { request: "Avery Stone", action: "approve" }  → preview + confirmToken
+workday_review_absence_request { …same…, confirmToken } → decides, then re-reads the step's status
+```
+
+The decision uses the submit steps captured on Workday's other business-process
+forms. It has not yet been run on a real absence request, and Send Back is
+refused wherever Workday shows it as a popup button.
+
 ### Benefits enrollment season
 
 ```
@@ -142,12 +157,13 @@ workday_update_benefit_enrollment { changes: [], action: "submit" }   → Review
 
 ### Writes
 
-Five tools change anything: `workday_update_request`,
+Six tools change anything: `workday_update_request`,
 `workday_update_benefit_enrollment` (choose or waive plans, set an HSA/FSA
 amount, then Save for Later or sign and Submit), `workday_give_feedback`,
-`workday_request_feedback`, and `workday_update_manager_evaluation` (set a
+`workday_request_feedback`, `workday_update_manager_evaluation` (set a
 direct report's performance descriptors, then Save for Later — the default —
-or Submit). All are gated
+or Submit), and `workday_review_absence_request` (approve, deny or send back
+one absence request). All are gated
 by the fleet confirm flow (`@chrischall/mcp-utils` `confirmWrite`): the first
 call returns a preview of every changed answer and a single-use `confirmToken`
 and sends nothing; only a repeat call with that token writes. The token is
