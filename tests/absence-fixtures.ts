@@ -33,6 +33,34 @@ export const BUTTONS: Obj[] = [
   { widget: 'bpfPopupButton', label: 'Send Back', buttonClass: 1 },
 ];
 
+/** The decision bar as a LIVE review page sent it (2026-12-18; ids and people
+ *  invented): Approve is a plain button, and Send Back and Deny each carry a
+ *  popup holding its own comment box and its own Submit / Cancel bar. */
+const popup = (label: string, boxId: string, boxProperty: string, submitIid: string): Obj => ({
+  widget: 'bpfPopupButton',
+  label,
+  buttonClass: 1,
+  launchTrigger: { widget: 'numberInput', label: 'Popup Launch Trigger', value: 0, id: `${boxId}/wd:Popup_Launch_Trigger` },
+  content: {
+    widget: 'vbox',
+    children: [
+      { widget: 'textAreaInput', label: 'Reason', id: `${boxId}/${boxProperty}`, propertyName: boxProperty },
+      {
+        widget: 'bpfButtonBar',
+        bpfButtons: [
+          { widget: 'bpfButton', label: 'Submit', valueIid: submitIid, buttonClass: 1 },
+          { widget: 'bpfCloseButton', label: 'Cancel' },
+        ],
+      },
+    ],
+  },
+});
+export const LIVE_BUTTONS: Obj[] = [
+  { widget: 'bpfButton', label: 'Approve', valueIid: '934$901', buttonClass: 2, hideExceptions: true },
+  popup('Send Back', '72', 'wd:Send_Back_Reason', '934$903'),
+  popup('Deny', '73', 'wd:Comment_Text', '934$902'),
+];
+
 export const COMMENT: Obj = { widget: 'textAreaInput', label: 'Comment', id: '71/wd:Comment', value: '' };
 
 export const DETAIL_COLUMNS = ['Date', 'Day of the Week', 'Type', 'Requested', 'Unit of Time'];
