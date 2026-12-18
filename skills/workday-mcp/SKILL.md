@@ -395,7 +395,10 @@ Workday is a member of the **work** group (mcp-host context groups): 28 of 29 to
   is a note, not a task: `-- none` for an empty inbox, `-- N of M shown` when
   only part of it was read. A task whose own title starts with `-- ` or `\` is
   escaped with one leading `\`, so it never reads as a note. The inbox has no
-  subject (it is your own) and takes no date range.
+  subject (it is your own) and takes no date range: it is everything waiting on
+  you now, whatever window was asked about. Workday gives a task a created date
+  but no due date, so for "what's due tomorrow?" say these are open tasks, not
+  tasks due that day.
 - **A compound ask** looks like "what's due at work, and anything due at
   school?": the host asks the inbox's brief view beside the school group's
   canonical read and answers both together.
