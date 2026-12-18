@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTestHarness, expectMintHintContract, listRegisteredTools, mintHintReport } from '@chrischall/mcp-utils/test';
+import { createTestHarness, expectCanonicalReadContract, expectMintHintContract, listRegisteredTools, mintHintReport } from '@chrischall/mcp-utils/test';
 import { WorkdayClient } from '../src/client.js';
 import type { BridgeProbeResult, BridgeStatus, FetchInit, FetchResult, WorkdayTransport } from '../src/transport.js';
 import { REGISTRARS, registerAll } from './registered-tools.js';
@@ -116,6 +116,12 @@ describe('_meta.mint hints', () => {
     expect(m).not.toHaveProperty('when');
     const view = (inbox.inputSchema as { properties?: Record<string, { enum?: unknown[] }> }).properties?.view;
     expect(view?.enum).toContain('brief');
+  });
+
+  it('records a decision for every canonical read', async () => {
+    // Standing: an inbox item has a created date and no due date, so a date
+    // range could only hide open tasks by when they arrived.
+    expectCanonicalReadContract(await listRegisteredTools(REGISTRARS), { workday_get_inbox: 'standing' });
   });
 });
 
