@@ -80,8 +80,9 @@ every request rides the user's signed-in `*.myworkday.com` tab.
   `tools/absence.ts` registers `workday_get_absence_request` and
   `workday_review_absence_request`. Only a `bpfButton` with its own `valueIid`
   in the page's single `bpfButtonBar` can be pressed; every other button is
-  listed with the reason. The button shapes are ASSUMED from other forms — no
-  raw absence page has been captured.
+  listed with the reason. Read live 2026-12-18: Approve has that shape; Send
+  Back and Deny are popups holding their own bar and reason box, which are not
+  the page's. No press has been sent to a live absence page.
 - `src/rich-text.ts` — Workday rich text through `@chrischall/mcp-utils/rich`.
   Prose a person wrote reads as Markdown (`readRichText`), labels and prompts
   as text (`readPlainText`, which `stripHtml` now is). Writes go Markdown →

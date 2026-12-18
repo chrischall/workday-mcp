@@ -7,12 +7,12 @@
  * page itself: loose fields beside a grid (a balance), and every
  * business-process BUTTON.
  *
- * UNVERIFIED: an absence page's raw buttons had not been captured when this
- * was written. A button counts as pressable only when it is the exact shape
- * the captured business-process forms use — one `bpfButtonBar` holding a
- * `bpfButton` with its own `valueIid`. Anything else (a `bpfPopupButton`, a
- * `commandButton`) is listed with the reason it cannot be pressed, and
- * `controls` carries the raw widgets a new capture would need.
+ * Captured live (2026-12-18): Approve is a `bpfButton` with its own `valueIid`
+ * on the page's one `bpfButtonBar`; Send Back and Deny are `bpfPopupButton`s,
+ * each holding a reason box and a Submit / Cancel bar of its own. Only the
+ * first shape is pressable. Anything else is listed with the reason it is
+ * not, and `controls` carries the raw widgets a new capture would need.
+ * UNVERIFIED: no press has been sent to an absence page.
  */
 import { asString, isRecord as isObj } from '@chrischall/mcp-utils';
 import { parseFormValues, parseTask, type WorkdayField } from './parse.js';
@@ -161,8 +161,9 @@ export function parseAbsenceDetails(root: unknown): AbsenceDetails {
         status: cell(r, /^status$/i, /\bstatus\b/i),
         completed: cell(r, /completed/i),
         due: cell(r, /\bdue\b/i),
-        person: cell(r, /^person/i, /person/i),
-        comment: cell(r, /comment/i),
+        // A step nobody has to take is sent as "0" people, and no comment as an encoded newline.
+        person: cell(r, /^person/i, /person/i)?.replace(/^0$/, '') || undefined,
+        comment: cell(r, /comment/i)?.replace(/&#xa;/gi, '\n').trim() || undefined,
       };
       return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined)) as AbsenceHistoryStep;
     }),
@@ -220,7 +221,7 @@ export function parseAbsenceActions(root: unknown): AbsenceActions {
   const comments: Obj[] = [];
   const widgets: Obj[] = [];
 
-  const walk = (node: unknown, ctx: { depth: number; usable: boolean; grid: boolean; kept: boolean; bar?: Obj }): void => {
+  const walk = (node: unknown, ctx: { depth: number; usable: boolean; grid: boolean; kept: boolean; popup: boolean; bar?: Obj }): void => {
     if (ctx.depth > 60) return;
     if (Array.isArray(node)) {
       for (const n of node) walk(n, { ...ctx, depth: ctx.depth + 1 });
@@ -235,21 +236,23 @@ export function parseAbsenceActions(root: unknown): AbsenceActions {
       (widget === 'textAreaInput' || widget === 'richTextAreaInput') &&
       !grid &&
       [node.label, node.propertyName, node.id].some((v) => /comment/i.test(str(v) ?? ''));
-    if (isBar) bars.push(node);
-    if (isComment && usable && str(node.id)) comments.push(node);
+    // What a popup holds is its own form, not the page's: its bar, buttons and
+    // reason box neither answer for the page's nor make them ambiguous.
+    if (isBar && !ctx.popup) bars.push(node);
+    if (isComment && !ctx.popup && usable && str(node.id)) comments.push(node);
     const label = str(node.label);
-    if (/button$/i.test(widget) && label) {
+    if (/button$/i.test(widget) && label && !ctx.popup) {
       buttons.push({ node, widget, label, usable, ...(ctx.bar ? { bar: ctx.bar } : {}) });
     }
     const keep = /button|bpf|mutex/i.test(widget) || isComment || isObj(node.embeddedEdit);
     if (keep && !ctx.kept) widgets.push(node);
     for (const v of Object.values(node)) {
       if (v && typeof v === 'object') {
-        walk(v, { depth: ctx.depth + 1, usable, grid, kept: ctx.kept || keep, bar: isBar ? node : ctx.bar });
+        walk(v, { depth: ctx.depth + 1, usable, grid, kept: ctx.kept || keep, popup: ctx.popup || widget === 'bpfPopupButton', bar: isBar ? node : ctx.bar });
       }
     }
   };
-  walk(body, { depth: 0, usable: true, grid: false, kept: false });
+  walk(body, { depth: 0, usable: true, grid: false, kept: false, popup: false });
 
   const actionOf = (label: string): AbsenceAction | undefined =>
     (Object.keys(ABSENCE_ACTION_LABELS) as AbsenceAction[]).find(

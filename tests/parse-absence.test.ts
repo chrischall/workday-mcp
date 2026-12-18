@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseTask } from '../src/parse.js';
 import { absenceEmployee, parseAbsenceActions, parseAbsenceDetails } from '../src/parse-absence.js';
-import { BUTTONS, COMMENT, DETAIL_COLUMNS, detailsPage, grid, reviewPage } from './absence-fixtures.js';
+import { BUTTONS, COMMENT, DETAIL_COLUMNS, detailsPage, grid, LIVE_BUTTONS, reviewPage } from './absence-fixtures.js';
 
 describe('parseAbsenceDetails', () => {
   it('types each date, totals by unit, and keeps balance and previous requests', () => {
@@ -61,6 +61,20 @@ describe('parseAbsenceDetails', () => {
     });
   });
 
+  it('leaves out the empty comment and person Workday sends for a step', () => {
+    const page = {
+      widget: 'root',
+      body: grid('Process History', ['Process', 'Step', 'Status', 'Person', 'Comment'], [
+        ['Absence Request', 'Approval by Partner', 'Not Required', '0', '&#xa;'],
+        ['Absence Request', 'Approval by Manager', 'Awaiting Action', 'Morgan Lane', 'Enjoy&#xa;it'],
+      ]),
+    };
+    expect(parseAbsenceDetails(page).processHistory).toEqual([
+      { process: 'Absence Request', step: 'Approval by Partner', status: 'Not Required' },
+      { process: 'Absence Request', step: 'Approval by Manager', status: 'Awaiting Action', person: 'Morgan Lane', comment: 'Enjoy\nit' },
+    ]);
+  });
+
   it('takes an unlabelled grid for the request only when it is the only candidate', () => {
     const g = () => grid('', DETAIL_COLUMNS, [['12/28/2026', 'Monday', 'Vacation', '8', 'Hours']]);
     const page = (...children: unknown[]) => ({ widget: 'root', body: { widget: 'vbox', children } });
@@ -82,6 +96,21 @@ describe('parseAbsenceActions', () => {
     expect(f.press.approve).toEqual({ flowKey: 'e5s1', pageId: '60', barId: '65', label: 'Approve', valueIid: '934$901' });
     expect(f.press.send_back).toBeUndefined();
     expect(f.comment).toEqual({ id: '71/wd:Comment', rich: false, required: false });
+  });
+
+  it('presses Approve on the live page, whose other decisions are popups with bars and boxes of their own', () => {
+    const f = parseAbsenceActions(reviewPage({ buttons: LIVE_BUTTONS }));
+    expect(f.actions.map((a) => [a.label, a.supported])).toEqual([
+      ['Approve', true],
+      ['Send Back', false],
+      ['Deny', false],
+    ]);
+    expect(f.press).toEqual({ approve: { flowKey: 'e5s1', pageId: '60', barId: '65', label: 'Approve', valueIid: '934$901' } });
+    // Deny's own box is also a "Comment_Text"; it must not hide, or stand in for, the page's.
+    expect(f.comment).toEqual({ id: '71/wd:Comment', rich: false, required: false });
+    expect(parseAbsenceActions(reviewPage({ buttons: LIVE_BUTTONS, comment: null })).comment).toBeUndefined();
+    // The popups stay visible to a capture.
+    expect(JSON.stringify(f.controls)).toContain('73/wd:Comment_Text');
   });
 
   it('offers nothing on a page without buttons', () => {
