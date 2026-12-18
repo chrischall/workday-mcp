@@ -75,6 +75,13 @@ every request rides the user's signed-in `*.myworkday.com` tab.
   and the business-process Submit bar. `tools/evaluation.ts` registers
   `workday_get_manager_evaluation` and `workday_update_manager_evaluation`;
   scope is your own inbox's manager-evaluation tasks, never a raw path.
+- `src/parse-absence.ts` — an "Absence Request" review: dates, totals, process
+  history, and the page's decision buttons (which `parseTask` drops).
+  `tools/absence.ts` registers `workday_get_absence_request` and
+  `workday_review_absence_request`. Only a `bpfButton` with its own `valueIid`
+  in the page's single `bpfButtonBar` can be pressed; every other button is
+  listed with the reason. The button shapes are ASSUMED from other forms — no
+  raw absence page has been captured.
 - `src/rich-text.ts` — Workday rich text through `@chrischall/mcp-utils/rich`.
   Prose a person wrote reads as Markdown (`readRichText`), labels and prompts
   as text (`readPlainText`, which `stripHtml` now is). Writes go Markdown →
@@ -95,10 +102,10 @@ See `docs/WORKDAY-API.md` for the captured endpoint shapes and the widget schema
 - **TDD.** Failing test → minimal code → green. The parser especially.
 - **Verify the parser against real bytes**, not just synthetic fixtures — the
   `propertyName`-vs-object-key bug only showed up against live data.
-- Reads only the user's own data. **There are five writes,
+- Reads only the user's own data. **There are six writes,
   `workday_update_request`, `workday_update_benefit_enrollment`,
-  `workday_give_feedback`, `workday_request_feedback` and
-  `workday_update_manager_evaluation`.** The
+  `workday_give_feedback`, `workday_request_feedback`,
+  `workday_update_manager_evaluation` and `workday_review_absence_request`.** The
   first (src/tools/requests.ts): `planRequestUpdate` (fresh read → diff → steps,
   sends nothing) → `confirmWrite` (token bound to request, action, answers,
   preview and a revision hash of the saved answers) → `applyRequestUpdate`
@@ -122,7 +129,12 @@ See `docs/WORKDAY-API.md` for the captured endpoint shapes and the widget schema
   (`_eventId_add`, must be a changeSummary), Save (`_eventId_autosave` with the
   Save-for-Later change-summary, must come back checked with the descriptor),
   naming the sections already saved on any failure; Submit then uses the
-  business-process bar (not yet exercised live). Any new write must follow
+  business-process bar (not yet exercised live). The absence write
+  (src/tools/absence.ts): `planAbsenceReview` (fresh read; refuses unless it is
+  in your inbox, a step reads "Awaiting Action" and the page offers the
+  button) → `confirmWrite` → `applyAbsenceReview` (re-reads, refuses on drift,
+  comment → button → commit, then re-reads; after the commit it reports rather
+  than throws). Not yet exercised live. Any new write must follow
   that shape and be added to the explicit write allowlist in
   tests/tool-annotations.test.ts.
 - **Shared kit first.** Tests use the `@chrischall/mcp-utils/test` kit (boot,

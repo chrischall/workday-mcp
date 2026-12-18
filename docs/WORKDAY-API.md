@@ -527,6 +527,46 @@ Verified live 2026-12-01 through `workday_update_manager_evaluation` (save
 only): Overall Performance Leading → Performing → Leading, each read back, the
 task still in the inbox.
 
+### Absence requests (2026-12 — buttons NOT captured)
+
+Implemented by `workday_get_absence_request` /
+`workday_review_absence_request` (`src/parse-absence.ts`).
+
+**Reported from a real page** (through `workday_get_task`, so parsed, not raw):
+
+- The inbox item is an "Absence Request": type "Request Time Off", task
+  "Review", `uri` `/inst/780$…/rel-task/2997$697`.
+- That page has "Request Details" and "Previous Time Off Requests".
+- Its "View Details" page (`/inst/795$…/rel-task/2997$3463`, the same "View
+  Event" task as an enrollment event) has "Process History", with the step
+  "Approval by Manager", status "Awaiting Action", person "<you> (Manager)".
+
+**Assumed, each failing closed if wrong:**
+
+- The decision buttons are `bpfButton`s labelled exactly "Approve" / "Deny" /
+  "Send Back" in one `bpfButtonBar`, each with a `valueIid`. `parseTask` drops
+  business-process buttons, so their absence from `workday_get_task` says
+  nothing about the raw page. On the manager-evaluation toolbar Send Back is a
+  `bpfPopupButton` with no value; such a button is refused.
+- Pressing one is the bar protocol captured on requests, feedback and
+  benefits: `_eventId_add=<barId>`, `<barId>=<valueIid>`, `_DID=<label>`,
+  `_IID=<valueIid>` → `changeSummary`; then `_eventId_submit=<body.id>`.
+- The comment is the page's one `textAreaInput` / `richTextAreaInput` named
+  "Comment" outside any grid, set with `_eventId_validate` as on requests and
+  feedback.
+- The inbox title is "Absence Request: <employee>", and the detail columns are
+  named like Date / Type / Requested / Unit of Time. A request whose dates
+  cannot be read cannot be decided here.
+- A decided step reads "Approved" / "Denied" / "Sent Back". Used only to flag
+  a status naming a different decision.
+
+**Capture still needed:** `workday_get_absence_request { request,
+includeControls: true }` on a request awaiting you (a read) shows the real
+widgets. For any action it lists as unsupported, record the browser's own
+requests (path and form fields, tokens removed) while making that decision on
+a request you mean to decide anyway — for Send Back, the popup's page and its
+submit.
+
 ## Session-expiry detection
 
 An expired session bounces to the IdP. The client flags sign-out when the final

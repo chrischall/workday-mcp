@@ -188,6 +188,22 @@ Workday specifics:
   submitted one must be sent back before it can change. Comments are not
   written. Verified by re-reading the form; Submit has not yet been
   exercised live.
+- **`workday_get_absence_request`** — the absence (time off) requests awaiting
+  your review, or with `request` (the employee's name, or the inbox `uri` /
+  `detailsUri`) one of them: `dates` (type, amount, unit), `total`,
+  `balances` when shown, `previousRequests`, `processHistory`, `awaitingYou`,
+  and the `actions` the page offers, each `supported` or with `why` not.
+  `unparsedRows` carries the request's rows when they could not all be typed.
+  `includeControls: true` adds the raw button widgets. Read-only.
+- **`workday_review_absence_request`** — **a write.** `action: "approve"`,
+  `"deny"` or `"send_back"` on ONE request; `comment` is required for the last
+  two. Confirm-gated like `workday_update_request`: SHOW THE PREVIEW
+  (employee, dates, type, total, action) TO THE USER and only call again with
+  the token once they approve. It refuses, sending nothing, when the request
+  no longer awaits you, when a name matches several requests (the candidates
+  are listed), or when the page does not offer the action in a known form —
+  tell the user to decide it in Workday then. Not yet exercised live: if the
+  result is not `verified`, have the user check Workday before any retry.
 
 A worker's **Goals** (via `workday_get_worker_task`) come back as `tiles`:
 one per goal with its tab (Individual / Archived / Organization), status and
@@ -281,7 +297,7 @@ Here the third-party text is what **other people** wrote in Workday —
 feedback, performance-review and business-process comments, inbox items, job
 descriptions.
 
-Twenty-two tools fence their result in the fleet's untrusted-content envelope
+Twenty-four tools fence their result in the fleet's untrusted-content envelope
 (`@chrischall/mcp-utils` `untrustedResult`): `untrusted_content: true` and a
 `note` come first, ahead of any Workday text, and the tool's description ends
 with the same warning. They are `workday_get_task`, `workday_open_app`,
@@ -293,8 +309,9 @@ with the same warning. They are `workday_get_task`, `workday_open_app`,
 `workday_run_report`, `workday_get_dashboard`
 and (their verified results) `workday_update_request`,
 `workday_update_benefit_enrollment`, `workday_give_feedback`,
-`workday_request_feedback` and `workday_update_manager_evaluation` (with
-`workday_get_manager_evaluation` among the reads). A payload that is not a plain object
+`workday_request_feedback`, `workday_update_manager_evaluation` and
+`workday_review_absence_request` (with `workday_get_manager_evaluation` and
+`workday_get_absence_request` among the reads). A payload that is not a plain object
 (or that has its own `note` key) is nested under `data`. `workday_get_apps`,
 `workday_get_org_chart`, `workday_get_team` and `workday_healthcheck` return
 your app menu, an assembled reporting chain or roster and a diagnostic verdict,
@@ -302,14 +319,15 @@ so they are not fenced.
 
 ## Response shape (`view`)
 
-Fourteen of this server's twenty-six tools take `view: "compact" | "full"` —
+Sixteen of this server's thirty-one tools take `view: "compact" | "full"` —
 **`workday_get_task`**, **`workday_open_app`**, **`workday_get_worker_task`**,
 **`workday_get_reviews`**, **`workday_get_feedback`** and
 **`workday_get_request_form`**, **`workday_get_inbox`**,
 **`workday_get_my_requests`**, **`workday_get_team_snapshot`**,
 **`workday_get_request`**, **`workday_get_benefits`** and
-**`workday_get_benefit_enrollment`**, **`workday_run_report`** and
-**`workday_get_dashboard`** — and on all fourteen **`compact` is the DEFAULT**.
+**`workday_get_benefit_enrollment`**, **`workday_run_report`**,
+**`workday_get_dashboard`**, **`workday_get_manager_evaluation`** and
+**`workday_get_absence_request`** — and on all sixteen **`compact` is the DEFAULT**.
 The slim rung is what you get without asking for it.
 `workday_get_inbox` also takes `view: "brief"` — one line per task, for a host
 composing a context-group answer (see "In context groups" below).
@@ -375,14 +393,14 @@ rung was honoured.
 <!-- fleet:context-groups -->
 ## In context groups
 
-Workday is a member of the **work** group (mcp-host context groups): 28 of 29 tools carry `_meta.mint`; `workday_healthcheck` carries none.
+Workday is a member of the **work** group (mcp-host context groups): 30 of 31 tools carry `_meta.mint`; `workday_healthcheck` carries none.
 
 - **Canonical read:** `workday_get_inbox` answers **what's due**.
 - Nothing here answers **what's new** or **what's on**.
 - Every other hinted tool, by intent:
-  - **lookup:** `workday_get_apps`, `workday_open_app`, `workday_get_task`, `workday_get_org_chart`, `workday_get_worker`, `workday_get_worker_task`, `workday_get_my_profile`, `workday_get_team`, `workday_get_reviews`, `workday_get_feedback`, `workday_get_feedback_status`, `workday_get_request_form`, `workday_get_team_snapshot`, `workday_get_my_requests`, `workday_get_request`, `workday_get_benefits`, `workday_get_benefit_enrollment`, `workday_run_report`, `workday_get_dashboard`, `workday_get_manager_evaluation`
+  - **lookup:** `workday_get_apps`, `workday_open_app`, `workday_get_task`, `workday_get_org_chart`, `workday_get_worker`, `workday_get_worker_task`, `workday_get_my_profile`, `workday_get_team`, `workday_get_reviews`, `workday_get_feedback`, `workday_get_feedback_status`, `workday_get_request_form`, `workday_get_team_snapshot`, `workday_get_my_requests`, `workday_get_request`, `workday_get_benefits`, `workday_get_benefit_enrollment`, `workday_run_report`, `workday_get_dashboard`, `workday_get_manager_evaluation`, `workday_get_absence_request`
   - **other:** `workday_fetch`, `workday_graphql`
-  - **change:** `workday_update_request`, `workday_update_benefit_enrollment`, `workday_update_manager_evaluation`
+  - **change:** `workday_update_request`, `workday_update_benefit_enrollment`, `workday_update_manager_evaluation`, `workday_review_absence_request`
   - **send:** `workday_give_feedback`, `workday_request_feedback`
 - **Browser-bridged:** every call rides your signed-in tab through the ContextMint Bridge, so when the browser is closed (or the extension is not connected) the group answers that Workday needs your browser open, rather than an empty list.
 <!-- /fleet:context-groups -->
@@ -439,9 +457,10 @@ paste its URL into `workday_get_task`.
 
 ## Status
 
-**Reads, plus five confirm-gated writes** (`workday_update_request`,
+**Reads, plus six confirm-gated writes** (`workday_update_request`,
 `workday_update_benefit_enrollment`, `workday_give_feedback`,
-`workday_request_feedback`, `workday_update_manager_evaluation`). Known gaps, all documented in
+`workday_request_feedback`, `workday_update_manager_evaluation`,
+`workday_review_absence_request`). Known gaps, all documented in
 `docs/WORKDAY-API.md`:
 
 - **Direct reports** — the org chart returns the chain UPWARD; expanding down to

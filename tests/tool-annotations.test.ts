@@ -8,10 +8,10 @@ import { REGISTRARS } from './registered-tools.js';
  * whenever readOnlyHint is false, so every write must CHOOSE, and no read may
  * claim to be destructive.
  *
- * workday-mcp's five writes are workday_update_request,
+ * workday-mcp's six writes are workday_update_request,
  * workday_update_benefit_enrollment, workday_give_feedback,
- * workday_request_feedback and workday_update_manager_evaluation (all
- * confirm-gated).
+ * workday_request_feedback, workday_update_manager_evaluation and
+ * workday_review_absence_request (all confirm-gated).
  */
 let tools: ListedTool[];
 
@@ -21,7 +21,7 @@ beforeAll(async () => {
 
 describe('tool annotations', () => {
   it('covers the full surface (guards against a registrar being dropped here)', () => {
-    expect(tools).toHaveLength(29);
+    expect(tools).toHaveLength(31);
   });
 
   it('meets the fleet annotation rules', () => {
@@ -41,7 +41,7 @@ describe('tool annotations', () => {
     expect(tools.filter((t) => t.annotations?.openWorldHint !== true).map((t) => t.name)).toEqual([]);
   });
 
-  it('has exactly five writes — the confirm-gated request, benefits, feedback and evaluation ones — and no other', () => {
+  it('has exactly six writes — the confirm-gated request, benefits, feedback, evaluation and absence ones — and no other', () => {
     // A new write must be added here on purpose, with a confirmWrite gate and
     // a gate test (see tests/tool-request-write.test.ts).
     expect(tools.filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name)).toEqual([
@@ -50,6 +50,7 @@ describe('tool annotations', () => {
       'workday_give_feedback',
       'workday_request_feedback',
       'workday_update_manager_evaluation',
+      'workday_review_absence_request',
     ]);
   });
 });

@@ -10,6 +10,7 @@ import { registerReviewTools } from '../src/tools/review.js';
 import { registerRequestTools } from '../src/tools/requests.js';
 import { registerBenefitTools } from '../src/tools/benefits.js';
 import { registerReportTools } from '../src/tools/reports.js';
+import { registerAbsenceTools } from '../src/tools/absence.js';
 import { WD_UNTRUSTED_NOTE } from '../src/view.js';
 import type {
   BridgeProbeResult,
@@ -69,6 +70,7 @@ const UNTRUSTED_TOOLS = [
   'workday_get_benefit_enrollment',
   'workday_run_report',
   'workday_get_dashboard',
+  'workday_get_absence_request',
 ] as const;
 
 const TRUSTED_TOOLS = ['workday_get_apps', 'workday_get_org_chart', 'workday_get_team'] as const;
@@ -100,6 +102,7 @@ describe('untrusted-content framing (fleet-audit#913)', () => {
     vi.spyOn(client, 'getBenefitEnrollment').mockResolvedValue({ event: { title: INJECTION }, elected: [] });
     vi.spyOn(client, 'runReport').mockResolvedValue({ report: 'R', tables: [{ columns: ['Name'], rows: [{ Name: INJECTION }] }] });
     vi.spyOn(client, 'getDashboard').mockResolvedValue({ dashboard: 'D', tabs: [{ label: INJECTION, worklets: [], links: [] }] });
+    vi.spyOn(client, 'listAbsenceRequests').mockResolvedValue({ requests: [{ employee: INJECTION, title: INJECTION, uri: '/acme/x' }] });
     vi.spyOn(client, 'getMyRequests').mockResolvedValue({ requests: [{ Request: INJECTION }] });
     vi.spyOn(client, 'getRequestForm').mockResolvedValue({
       requestType: 'Promotion',
@@ -114,6 +117,7 @@ describe('untrusted-content framing (fleet-audit#913)', () => {
       registerRequestTools(server, client);
       registerBenefitTools(server, client);
       registerReportTools(server, client);
+      registerAbsenceTools(server, client);
     });
   });
 
@@ -158,6 +162,7 @@ describe('untrusted-content framing (fleet-audit#913)', () => {
     ['workday_get_benefit_enrollment', {}],
     ['workday_run_report', { report: '1422$242' }],
     ['workday_get_dashboard', { dashboard: 'year end' }],
+    ['workday_get_absence_request', {}],
   ];
 
   it.each(calls)('%s fences its result, markers before the content', async (name, args) => {

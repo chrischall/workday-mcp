@@ -34,6 +34,8 @@ describe('tool registration', () => {
       'workday_request_feedback',
       'workday_get_manager_evaluation',
       'workday_update_manager_evaluation',
+      'workday_get_absence_request',
+      'workday_review_absence_request',
     ]);
   });
 });
