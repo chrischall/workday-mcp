@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.9.1](https://github.com/chrischall/workday-mcp/compare/v1.9.0...v1.9.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* adopt mcp-utils 3.13 shared kit (brief view, mint hints, bridge port) ([#222](https://github.com/chrischall/workday-mcp/issues/222)) ([df4f921](https://github.com/chrischall/workday-mcp/commit/df4f921e62396011dfb8d4950db0c04740abd0a5))
+* **deps:** bump @chrischall/mcp-utils from 3.13 to 3.15 ([#226](https://github.com/chrischall/workday-mcp/issues/226)) ([53cb6d9](https://github.com/chrischall/workday-mcp/commit/53cb6d90dca4eaab369d59fcf07bcf15c5e7df7e))
+* **deps:** Bump @modelcontextprotocol/server from 2.4.0 to 2.5.0 in the production-dependencies group across 1 directory ([#225](https://github.com/chrischall/workday-mcp/issues/225)) ([a965b19](https://github.com/chrischall/workday-mcp/commit/a965b190502f452d6ac6563002018ed4242223a2))
+* **deps:** Bump the production-dependencies group with 2 updates ([#223](https://github.com/chrischall/workday-mcp/issues/223)) ([57188c4](https://github.com/chrischall/workday-mcp/commit/57188c4fbbee239c9742b5f747180369f12f195c))
+* **deps:** Bump the security group across 1 directory with 2 updates ([#218](https://github.com/chrischall/workday-mcp/issues/218)) ([688e0f2](https://github.com/chrischall/workday-mcp/commit/688e0f2d03fba60deb7d2278c362c89e9dcf74c0))
+
 ## [1.9.0](https://github.com/chrischall/workday-mcp/compare/v1.8.0...v1.9.0) (2026-12-01)
 
 
