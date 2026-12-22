@@ -37,10 +37,11 @@ See [SKILL.md](./skills/workday-mcp/SKILL.md) for full setup. In brief:
 }
 ```
 
-Then install ContextMint Bridge — from the Chrome Web Store or, for Safari, the
-App Store (both list it as ContextMint Bridge), or load the Chrome zip from its
+Then install ContextMint Bridge (its Chrome Web Store and App Store listings
+aren't public yet, so load the Chrome zip from its
 [releases page](https://github.com/nullnet-app/contextmint-bridge/releases)
-unpacked in `chrome://extensions` — and sign into Workday in your browser.
+unpacked in `chrome://extensions`; for Safari, follow the bridge repo's README)
+and sign into Workday in your browser.
 
 ContextMint Bridge is the fetchproxy browser extension under its new name, from
 the same maintainer — fetchproxy's own
