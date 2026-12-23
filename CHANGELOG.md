@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.10.1](https://github.com/chrischall/workday-mcp/compare/v1.10.0...v1.10.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** bump @chrischall/mcp-utils to 3.17.1 ([#235](https://github.com/chrischall/workday-mcp/issues/235)) ([250a9c4](https://github.com/chrischall/workday-mcp/commit/250a9c47ca217d721b8275c4966033c0e87d9f0c))
+* **deps:** bump the MCP SDK to 2.6.0 ([#236](https://github.com/chrischall/workday-mcp/issues/236)) ([3b92957](https://github.com/chrischall/workday-mcp/commit/3b929578e0dafb2c26dc7faa4e8c73cd14f2094e))
+
+
+### Documentation
+
+* **readme:** say the ContextMint Bridge store listings aren't public yet ([#234](https://github.com/chrischall/workday-mcp/issues/234)) ([3542379](https://github.com/chrischall/workday-mcp/commit/3542379a772e94340c48cfedbf05db0bb9c1435b))
+* **skills:** regenerate the setup section(s) of SKILL.md ([#230](https://github.com/chrischall/workday-mcp/issues/230)) ([6ed1ee8](https://github.com/chrischall/workday-mcp/commit/6ed1ee86d3b77805f721437e834575cb16c2e853))
+
 ## [1.10.0](https://github.com/chrischall/workday-mcp/compare/v1.9.1...v1.10.0) (2026-12-18)
 
 
