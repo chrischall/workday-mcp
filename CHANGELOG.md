@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.2](https://github.com/chrischall/workday-mcp/compare/v1.10.1...v1.10.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **deps:** Bump @fetchproxy/server from 3.9.0 to 3.10.0 in the production-dependencies group ([#238](https://github.com/chrischall/workday-mcp/issues/238)) ([3c3670e](https://github.com/chrischall/workday-mcp/commit/3c3670eed362b0ff2bdf639bf76b24a75d82e46d))
+
 ## [1.10.1](https://github.com/chrischall/workday-mcp/compare/v1.10.0...v1.10.1) (2026-12-23)
 
 
