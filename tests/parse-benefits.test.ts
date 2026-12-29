@@ -6,7 +6,9 @@ import {
   parsePlanOptions,
   parsePlanRates,
   money,
+  electionsFromGrid,
 } from '../src/parse-benefits.js';
+import type { WorkdayGrid } from '../src/parse.js';
 import { relatedTasks, enrollInbox, landing, managePage, optionRow, planDetails } from './benefits-fixtures.js';
 
 describe('parseRelatedTaskCatalog', () => {
@@ -144,6 +146,39 @@ describe('parsePlanRates', () => {
     const js = structuredClone(planDetails);
     (js.body.children[0] as any).children[0].children[0].instances[0].target = 'javascript%3Aalert(1)';
     expect(parsePlanRates(js)).not.toHaveProperty('providerUrl');
+  });
+});
+
+describe('electionsFromGrid', () => {
+  const grid = (rows: WorkdayGrid['rows']): WorkdayGrid => ({
+    label: 'Future Benefit Elections and Costs',
+    columns: ['Benefit Plan', 'Coverage', 'Employee Cost (Per Pay Period)'],
+    rows,
+  });
+
+  it('names a plan from its reference when the cell has no text', () => {
+    const { elections, totals } = electionsFromGrid(
+      grid([
+        {
+          cells: { Coverage: 'Self', 'Employee Cost (Per Pay Period)': '$5.00' },
+          references: [{ label: 'Benefit Plan', value: 'Acme Savings', uri: '/acme/inst/1$1.htmld' }],
+        },
+        { cells: { 'Employee Cost (Per Pay Period)': '$5.00' }, references: [] },
+      ])
+    );
+    expect(elections).toEqual([{ plan: 'Acme Savings', coverage: 'Self', youPay: '$5.00' }]);
+    expect(totals).toEqual({ youPay: '$5.00' });
+  });
+
+  it('prefers the cell, and ignores another column\'s reference', () => {
+    const { elections, totals } = electionsFromGrid(
+      grid([
+        { cells: { 'Benefit Plan': 'Acme PPO' }, references: [{ label: 'Benefit Plan', value: 'Other', uri: '/a' }] },
+        { cells: { 'Employee Cost (Per Pay Period)': '$5.00' }, references: [{ label: 'Dependents', value: 'Kid One', uri: '/b' }] },
+      ])
+    );
+    expect(elections).toEqual([{ plan: 'Acme PPO' }]);
+    expect(totals).toEqual({ youPay: '$5.00' });
   });
 });
 

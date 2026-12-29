@@ -223,7 +223,8 @@ prompt reports say what they ask for, and permission-gated ones land in
 - **`workday_get_benefits`** — your current benefit elections: each plan
   (medical, dental, vision, HSA/FSA, life, 401k…) with coverage level, start
   dates, covered dependents, beneficiaries, and what you and the company pay
-  per pay period, plus the totals. `show: "dependents" | "beneficiaries" |
+  per pay period, plus the totals. Elections that start later are listed apart
+  in `futureElections`, with their own totals. `show: "dependents" | "beneficiaries" |
   "history"` reads those views instead. Found by label in the Benefits folder
   of your own Workday task catalog.
 - **`workday_get_benefit_enrollment`** — an open benefit event from your

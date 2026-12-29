@@ -368,7 +368,8 @@ export interface WorkdayBenefitElection {
 export interface WorkdayElectionsTable {
   costPeriod?: string;
   elections: WorkdayBenefitElection[];
-  /** The grid's footer row (no plan): the per-period totals. */
+  /** The grid's footer row (no plan, in text or by reference): the
+   *  per-period totals. */
   totals?: { youPay?: string; companyPays?: string };
 }
 
@@ -398,7 +399,8 @@ export function electionsFromGrid(grid: WorkdayGrid): WorkdayElectionsTable {
     const pick = (column: string | undefined): string | undefined => (column ? c[column] || undefined : undefined);
     const youPay = pick(youCol);
     const companyPays = pick(companyCol);
-    const plan = pick(planCol);
+    // A plan shown as a button has no cell text, only a reference.
+    const plan = pick(planCol) ?? row.references.find((r) => r.label === planCol && r.value)?.value;
     if (!plan) {
       if (youPay || companyPays) totals = { ...(youPay ? { youPay } : {}), ...(companyPays ? { companyPays } : {}) };
       continue;
