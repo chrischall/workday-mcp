@@ -126,17 +126,17 @@ describe('listAbsenceRequests', () => {
     const { client } = setup({ inbox: [], archive: [absenceInboxItem('Avery Stone', '11')] });
     const res = await client.listAbsenceRequests();
     expect(res.requests).toEqual([]);
-    expect(res.note).toMatch(/no absence requests are awaiting your review.*category: "archive"/is);
+    expect(res.hint).toMatch(/no absence requests are awaiting your review.*category: "archive"/is);
   });
 
   it('says so when only part of the inbox was searched', async () => {
     const { client } = setup({ inbox: [], inboxTotal: 140 });
     const res = await client.listAbsenceRequests();
     expect(res.incomplete).toEqual({ shown: 0, total: 140 });
-    expect(res.note).toMatch(/0 of your 140 inbox items/);
+    expect(res.hint).toMatch(/0 of your 140 inbox items/);
   });
 
-  it('lists handled requests from the archive, whatever their task, with no note', async () => {
+  it('lists handled requests from the archive, whatever their task, with no hint', async () => {
     const { client, w } = setup({
       archive: [absenceInboxItem('Casey Moss', '21', 'View', '2026-12-09T08:00:00.000Z')],
     });
@@ -155,7 +155,7 @@ describe('listAbsenceRequests', () => {
     expect(w.posts).toEqual([]);
   });
 
-  it('adds no note to an empty archive', async () => {
+  it('adds no hint to an empty archive', async () => {
     expect(await setup().client.listAbsenceRequests('archive')).toEqual({ requests: [] });
   });
 });

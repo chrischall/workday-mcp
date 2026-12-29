@@ -3516,12 +3516,13 @@ export class WorkdayClient {
 
   /** The absence requests awaiting YOUR review (the inbox's "Review" tasks),
    *  or with `archive` the handled ones. `incomplete` says Workday sent only
-   *  part of that list; `note` says where handled requests are when none
-   *  await you. */
+   *  part of that list; `hint` says where handled requests are when none
+   *  await you (not `note`: the untrusted envelope owns that key, and would
+   *  nest the whole result under `data`). */
   async listAbsenceRequests(category: InboxCategory = 'actions'): Promise<{
     requests: AbsenceRequestListItem[];
     incomplete?: { shown: number; total: number };
-    note?: string;
+    hint?: string;
   }> {
     const { items, incomplete } = await this.absenceItems(category);
     const requests = items
@@ -3533,7 +3534,7 @@ export class WorkdayClient {
       ...(incomplete ? { incomplete } : {}),
       ...(category === 'actions' && !requests.length
         ? {
-            note:
+            hint:
               `No absence requests are awaiting your review${searched}. ` +
               'Requests already handled are listed with `category: "archive"`.',
           }
