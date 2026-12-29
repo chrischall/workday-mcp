@@ -104,7 +104,21 @@ export function reviewPage(o: ReviewOptions = {}): Obj {
   };
 }
 
-export function detailsPage(status = 'Awaiting Action', person = 'Morgan Lane (Manager)'): Obj {
+/** A process history as [step, status] pairs. */
+export type Steps = Array<[step: string, status: string]>;
+
+const NOT_REQUIRED_TAIL: Steps = Array.from({ length: 6 }, (_, i) => [`Later Step ${i + 1}`, 'Not Required']);
+
+/** The step order of a request its manager has decided (order and statuses as
+ *  read live 2026-12-29; the later steps' names are invented). */
+export const decidedSteps = (status: string): Steps => [
+  ['Request Time Off', 'Step Completed'],
+  ['Approval by Absence Partner', 'Not Required'],
+  ['Approval by Manager', status],
+  ...NOT_REQUIRED_TAIL,
+];
+
+export function detailsPage(status = 'Awaiting Action', person = 'Morgan Lane (Manager)', steps?: Steps): Obj {
   return {
     widget: 'root',
     title: { widget: 'title', text: 'View Event Absence Request: Avery Stone' },
@@ -113,20 +127,25 @@ export function detailsPage(status = 'Awaiting Action', person = 'Morgan Lane (M
       widget: 'vbox',
       id: '80',
       children: [
-        grid('Process History', ['Process', 'Step', 'Status', 'Completed On', 'Person'], [
-          ['Absence Request', 'Absence Request', 'Step Completed', '12/01/2026', 'Avery Stone'],
-          ['Absence Request', 'Approval by Manager', status, '', person],
-        ]),
+        grid(
+          'Process History',
+          ['Process', 'Step', 'Status', 'Completed On', 'Person'],
+          steps?.map(([step, s]) => ['Absence Request', step, s, '', '0']) ?? [
+            ['Absence Request', 'Absence Request', 'Step Completed', '12/01/2026', 'Avery Stone'],
+            ['Absence Request', 'Approval by Manager', status, '', person],
+          ]
+        ),
       ],
     },
   };
 }
 
-export function absenceInboxItem(employee: string, n: string, task = 'Review'): Obj {
+export function absenceInboxItem(employee: string, n: string, task = 'Review', effective?: string): Obj {
   return {
     relatedItem: {
       title: `Absence Request: ${employee}`,
       createdDate: '2026-12-01T15:00:00.000Z',
+      ...(effective ? { effectiveDate: effective } : {}),
       itemType: { descriptor: 'Request Time Off' },
     },
     taskToExecute: { label: task, uri: `/acme/d/inst/780$${n}/rel-task/2997$697.htmld` },

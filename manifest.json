@@ -190,7 +190,7 @@
     },
     {
       "name": "workday_get_absence_request",
-      "description": "List the absence (time off) requests awaiting your review, or read one: dates, total, balance, previous requests, process history and the actions the page offers. Read-only"
+      "description": "List the absence (time off) requests awaiting your review or already handled, or read one: dates, total, balance, previous requests, process history and the actions the page offers. Read-only"
     },
     {
       "name": "workday_review_absence_request",

@@ -553,6 +553,10 @@ Implemented by `workday_get_absence_request` /
   to. What a popup holds is not read as the page's own controls.
 - A Process History step nobody takes has person "0"; an empty comment is
   `&#xa;`.
+- A decided request (read 2026-12-29) is in the inbox archive. Its history runs
+  Request Time Off "Step Completed", Approval by Absence Partner "Not
+  Required", Approval by Manager "Approved", then six more "Not Required"
+  steps, so the last step is not the outcome.
 
 **Assumed, each failing closed if wrong:**
 

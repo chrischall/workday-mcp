@@ -544,11 +544,12 @@ export interface ManagerEvaluationResult {
   verification: string;
 }
 
-/** An absence request awaiting your review, from your inbox. */
+/** An absence request from your inbox, or from its archive once handled. */
 export interface AbsenceRequestListItem {
   employee: string;
   title: string;
   created?: string;
+  effective?: string;
   /** The inbox task's page — what the absence tools take. */
   uri: string;
   detailsUri?: string;
@@ -558,7 +559,8 @@ export interface AbsenceRequest extends Partial<AbsenceRequestListItem>, Absence
   employee: string;
   /** Whether it is in your inbox for review now. */
   awaitingYou: boolean;
-  /** The status of the step still waiting, else of the last step read. */
+  /** The status of the step still waiting, else of the last step that was
+   *  not "Not Required". */
   status?: string;
   /** The buttons the page offers you. */
   actions: AbsenceOfferedAction[];
@@ -3503,6 +3505,7 @@ export class WorkdayClient {
           employee: absenceEmployee(i.title),
           title: i.title,
           ...(i.created ? { created: i.created } : {}),
+          ...(i.effective ? { effective: i.effective } : {}),
           uri: i.uri as string,
           ...(i.detailsUri ? { detailsUri: i.detailsUri } : {}),
           ...(i.task ? { task: i.task } : {}),
@@ -3511,21 +3514,35 @@ export class WorkdayClient {
     };
   }
 
-  /** The absence requests awaiting YOUR review: the inbox's "Review" tasks.
-   *  `incomplete` says Workday sent only part of the inbox. */
-  async listAbsenceRequests(): Promise<{
+  /** The absence requests awaiting YOUR review (the inbox's "Review" tasks),
+   *  or with `archive` the handled ones. `incomplete` says Workday sent only
+   *  part of that list; `note` says where handled requests are when none
+   *  await you. */
+  async listAbsenceRequests(category: InboxCategory = 'actions'): Promise<{
     requests: AbsenceRequestListItem[];
     incomplete?: { shown: number; total: number };
+    note?: string;
   }> {
-    const { items, incomplete } = await this.absenceItems('actions');
+    const { items, incomplete } = await this.absenceItems(category);
+    const requests = items
+      .filter((i) => category === 'archive' || /^review$/i.test(i.task ?? ''))
+      .map(({ task: _task, ...item }) => item);
+    const searched = incomplete ? ` among the ${incomplete.shown} of your ${incomplete.total} inbox items searched` : '';
     return {
-      requests: items.filter((i) => /^review$/i.test(i.task ?? '')).map(({ task: _task, ...item }) => item),
+      requests,
       ...(incomplete ? { incomplete } : {}),
+      ...(category === 'actions' && !requests.length
+        ? {
+            note:
+              `No absence requests are awaiting your review${searched}. ` +
+              'Requests already handled are listed with `category: "archive"`.',
+          }
+        : {}),
     };
   }
 
   /** The one absence request `which` names, among those given. Undefined for
-   *  none; several are refused with each candidate's uri. */
+   *  none; several are refused with each candidate's dates and uri. */
   private matchAbsence(open: AbsenceRequestListItem[], which: string): AbsenceRequestListItem | undefined {
     const w = which.trim();
     let hits: AbsenceRequestListItem[];
@@ -3540,7 +3557,15 @@ export class WorkdayClient {
     if (hits.length <= 1) return hits[0];
     throw new Error(
       `"${w}" matches more than one absence request: ` +
-        `${hits.map((e) => `${e.employee}${e.created ? `, received ${e.created.slice(0, 10)}` : ''} (${e.uri})`).join(' | ')}. ` +
+        `${hits
+          .map(
+            (e) =>
+              e.employee +
+              (e.created ? `, received ${e.created.slice(0, 10)}` : '') +
+              (e.effective ? `, effective ${e.effective.slice(0, 10)}` : '') +
+              ` (${e.uri})`
+          )
+          .join(' | ')}. ` +
         'Use the full name, or the uri of the one you mean.'
     );
   }
@@ -3594,7 +3619,9 @@ export class WorkdayClient {
 
   private withAbsenceStatus(loaded: LoadedAbsence): LoadedAbsence {
     const steps = loaded.details.processHistory.filter((s) => s.status);
-    const status = (steps.find(isAwaiting) ?? steps.at(-1))?.status;
+    // A decided request ends with steps nobody had to take.
+    const taken = steps.filter((s) => !/^not required$/i.test(s.status!.trim()));
+    const status = (steps.find(isAwaiting) ?? taken.at(-1) ?? steps.at(-1))?.status;
     return { ...loaded, ...(status ? { status } : {}) };
   }
 
@@ -3605,6 +3632,7 @@ export class WorkdayClient {
       employee: item.employee,
       ...(item.title ? { title: item.title } : {}),
       ...(item.created ? { created: item.created } : {}),
+      ...(item.effective ? { effective: item.effective } : {}),
       awaitingYou,
       ...(status ? { status } : {}),
       ...details,

@@ -5,11 +5,13 @@ import {
   absenceInboxItem,
   BUTTONS,
   COMMENT,
+  decidedSteps,
   DETAILS_URI,
   detailsPage,
   REVIEW_URI,
   reviewPage,
   type ReviewOptions,
+  type Steps,
 } from './absence-fixtures.js';
 
 const FLOW = '/acme/flowController.htmld';
@@ -19,6 +21,8 @@ interface World {
   archive: Array<Record<string, unknown>>;
   review: ReviewOptions;
   status: string;
+  /** The whole process history, in place of the default two steps. */
+  steps?: Steps;
   posts: URLSearchParams[];
   /** What a POST answers; default: a change summary, and the commit succeeds. */
   onPost?: (p: URLSearchParams) => unknown;
@@ -28,6 +32,8 @@ interface World {
   noHistory?: boolean;
   inboxDownAfterCommit?: boolean;
   committed?: boolean;
+  /** The inbox's own count, when it sent only part of itself. */
+  inboxTotal?: number;
 }
 
 class Fake implements WorkdayTransport {
@@ -46,12 +52,13 @@ class Fake implements WorkdayTransport {
     if (init.path === '/acme/boot-config') return ok({ appRoot: JSON.stringify({ sessionSecureToken: 'INBOX' }) });
     if (init.path.includes('/inboxItems')) {
       if (w.committed && w.inboxDownAfterCommit) return ok({ error: 'down' }, 500);
-      const data = init.path.includes('category=Archive') ? w.archive : w.inbox;
-      return ok({ total: data.length, data });
+      const archive = init.path.includes('category=Archive');
+      const data = archive ? w.archive : w.inbox;
+      return ok({ total: (archive ? undefined : w.inboxTotal) ?? data.length, data });
     }
     if (init.method === 'GET' && /\/inst\/780\$\d+\//.test(init.path)) return ok(reviewPage(w.review));
     if (init.method === 'GET' && /\/inst\/795\$\d+\//.test(init.path)) {
-      return ok(w.noHistory ? { widget: 'root', title: 'Absence Request', body: { widget: 'vbox', children: [] } } : detailsPage(w.status));
+      return ok(w.noHistory ? { widget: 'root', title: 'Absence Request', body: { widget: 'vbox', children: [] } } : detailsPage(w.status, undefined, w.steps));
     }
     if (init.method === 'POST' && init.path === FLOW) {
       const p = new URLSearchParams(String(init.body));
@@ -109,6 +116,48 @@ describe('listAbsenceRequests', () => {
       ],
     });
   });
+
+  it('gives the effective date', async () => {
+    const { client } = setup({ inbox: [absenceInboxItem('Avery Stone', '11', 'Review', '2026-12-28T08:00:00.000Z')] });
+    expect((await client.listAbsenceRequests()).requests[0]).toMatchObject({ effective: '2026-12-28T08:00:00.000Z' });
+  });
+
+  it('points to the archive when nothing awaits you', async () => {
+    const { client } = setup({ inbox: [], archive: [absenceInboxItem('Avery Stone', '11')] });
+    const res = await client.listAbsenceRequests();
+    expect(res.requests).toEqual([]);
+    expect(res.note).toMatch(/no absence requests are awaiting your review.*category: "archive"/is);
+  });
+
+  it('says so when only part of the inbox was searched', async () => {
+    const { client } = setup({ inbox: [], inboxTotal: 140 });
+    const res = await client.listAbsenceRequests();
+    expect(res.incomplete).toEqual({ shown: 0, total: 140 });
+    expect(res.note).toMatch(/0 of your 140 inbox items/);
+  });
+
+  it('lists handled requests from the archive, whatever their task, with no note', async () => {
+    const { client, w } = setup({
+      archive: [absenceInboxItem('Casey Moss', '21', 'View', '2026-12-09T08:00:00.000Z')],
+    });
+    expect(await client.listAbsenceRequests('archive')).toEqual({
+      requests: [
+        {
+          employee: 'Casey Moss',
+          title: 'Absence Request: Casey Moss',
+          created: '2026-12-01T15:00:00.000Z',
+          effective: '2026-12-09T08:00:00.000Z',
+          uri: '/acme/inst/780$21/rel-task/2997$697.htmld',
+          detailsUri: '/acme/inst/795$21/rel-task/2997$3463.htmld',
+        },
+      ],
+    });
+    expect(w.posts).toEqual([]);
+  });
+
+  it('adds no note to an empty archive', async () => {
+    expect(await setup().client.listAbsenceRequests('archive')).toEqual({ requests: [] });
+  });
 });
 
 describe('getAbsenceRequest', () => {
@@ -143,6 +192,31 @@ describe('getAbsenceRequest', () => {
     expect(await client.getAbsenceRequest('Avery')).toMatchObject({ awaitingYou: false, status: 'Approved', actions: [] });
   });
 
+  it('tells ambiguous candidates apart by effective date', async () => {
+    const { client } = setup({
+      inbox: [],
+      archive: [
+        absenceInboxItem('Avery Stone', '11', 'Review', '2026-12-09T08:00:00.000Z'),
+        absenceInboxItem('Avery Stone', '15', 'Review', '2026-12-28T08:00:00.000Z'),
+      ],
+    });
+    await expect(client.getAbsenceRequest('Avery')).rejects.toThrow(
+      /more than one.*effective 2026-12-09 \(.*780\$11.*effective 2026-12-28 \(.*780\$15/s
+    );
+  });
+
+  it.each<[string, string, Steps]>([
+    ['approved', 'Approved', decidedSteps('Approved')],
+    ['denied', 'Denied', decidedSteps('Denied')],
+    ['sent back', 'Sent Back', decidedSteps('Sent Back')],
+    ['still awaiting someone', 'Awaiting Action', decidedSteps('Awaiting Action')],
+    ['awaiting before a later completed step', 'Awaiting Action', [['Approval by Manager', 'Awaiting Action'], ['Notify', 'Step Completed']]],
+    ['all Not Required', 'Not Required', [['Approval by Manager', 'Not Required'], ['Notify', 'Not Required']]],
+  ])('reports the status that decided a request: %s', async (_n, status, steps) => {
+    const { client } = setup({ inbox: [], archive: [absenceInboxItem('Avery Stone', '11', 'Review', '2026-12-28')], steps });
+    expect(await client.getAbsenceRequest('Avery')).toMatchObject({ awaitingYou: false, status, effective: '2026-12-28' });
+  });
+
   it('refuses a path that is not an absence page', async () => {
     const { client } = setup();
     await expect(client.getAbsenceRequest('/acme/inst/1$1/rel-task/2997$274.htmld')).rejects.toThrow(/No absence request/);
@@ -174,6 +248,8 @@ describe('planAbsenceReview', () => {
   it('refuses a partial list of dates', () => refuses({ review: { gridExtra: { deepRowCount: 30 } } }, 'approve', undefined, /2 of 30/));
   it('refuses, with the current status, a request that was already approved', () =>
     refuses({ inbox: [], archive: [absenceInboxItem('Avery Stone', '11')], status: 'Approved' }, 'approve', undefined, /no longer awaits you.*Approved/s));
+  it('names the decision, not a later Not Required step, when refusing a handled request', () =>
+    refuses({ inbox: [], archive: [absenceInboxItem('Avery Stone', '11')], steps: decidedSteps('Approved') }, 'approve', undefined, /no longer awaits you.*Approved/s));
   it('refuses, with the current status, when the inbox is behind the process', () =>
     refuses({ status: 'Canceled' }, 'approve', undefined, /no longer awaits you.*Canceled/s));
   it('refuses when the step status cannot be read', () => refuses({ noHistory: true }, 'approve', undefined, /status could not be read/));
@@ -188,6 +264,16 @@ describe('applyAbsenceReview', () => {
       { _flowExecutionKey: 'e5s1', _eventId_submit: '60' },
     ]);
     expect(res).toMatchObject({ employee: 'Avery Stone', action: 'approve', stepStatus: 'Approved', awaitingYou: false, verified: true });
+  });
+
+  it('verifies by the pressed step when Not Required steps follow it', async () => {
+    const { client, w } = setup({ steps: decidedSteps('Awaiting Action') });
+    const plan = await client.planAbsenceReview('Avery', 'approve');
+    w.onPost = (p) => {
+      if (p.has('_eventId_submit')) w.steps = decidedSteps('Approved');
+      return undefined;
+    };
+    expect(await client.applyAbsenceReview(plan)).toMatchObject({ stepStatus: 'Approved', awaitingYou: false, verified: true });
   });
 
   it('writes the comment before pressing Deny', async () => {
