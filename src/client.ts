@@ -550,6 +550,10 @@ export interface AbsenceRequestListItem {
   title: string;
   created?: string;
   effective?: string;
+  /** Only when a list was asked for statuses: as `AbsenceRequest.status`. */
+  status?: string;
+  /** Why a status asked for could not be read. */
+  statusError?: string;
   /** The inbox task's page — what the absence tools take. */
   uri: string;
   detailsUri?: string;
@@ -615,6 +619,22 @@ interface LoadedAbsence {
   details: AbsenceDetails;
   form?: AbsenceActions;
 }
+
+/** The status that says where a request stands: the step still waiting, else
+ *  the last one somebody took — a decided request ends with steps nobody had
+ *  to take ("Not Required"). */
+function absenceStatus(history: AbsenceHistoryStep[]): string | undefined {
+  const steps = history.filter((s) => s.status);
+  const taken = steps.filter((s) => !/^not required$/i.test(s.status!.trim()));
+  return (steps.find(isAwaiting) ?? taken.at(-1) ?? steps.at(-1))?.status;
+}
+
+/** Workday refuses an inbox page larger than this (200 fails, live 2026-12-29). */
+const INBOX_PAGE = 100;
+/** How far into the inbox or archive the absence tools look. */
+const MAX_INBOX_PAGES = 5;
+/** Each status in a list is a page read of its own. */
+const MAX_ABSENCE_STATUSES = 25;
 
 const DEFAULT_CRAWL_DEPTH = 1;
 const DEFAULT_MAX_CARDS = 12;
@@ -1754,11 +1774,21 @@ export class WorkdayClient {
     category: InboxCategory = 'actions',
     limit = 100
   ): Promise<{ total: number; items: WorkdayInboxItem[] }> {
-    const token = await this.inboxToken();
+    const { total, items } = await this.inboxPage(await this.inboxToken(), category, limit, 0);
+    return { total, items };
+  }
+
+  /** One page of the inbox. `received` counts Workday's rows, readable or not. */
+  private async inboxPage(
+    token: string,
+    category: InboxCategory,
+    limit: number,
+    offset: number
+  ): Promise<{ total: number; items: WorkdayInboxItem[]; received: number }> {
     const cat = category === 'archive' ? 'Archive' : 'Actions';
     const path =
       `/${this.tenant}/internalapi/internalapi/inbox/v2/${this.tenant}/inboxItems` +
-      `?category=${cat}&offset=0&limit=${limit}`;
+      `?category=${cat}&offset=${offset}&limit=${limit}`;
     const result = await this.send({
       path,
       method: 'GET',
@@ -1778,7 +1808,7 @@ export class WorkdayClient {
     const safe = redactTree(json) as { total?: unknown; data?: unknown };
     const data = Array.isArray(safe.data) ? safe.data : Array.isArray(safe) ? safe : [];
     const items = data.map((raw) => this.inboxItem(raw)).filter((i): i is WorkdayInboxItem => i !== null);
-    return { total: typeof safe.total === 'number' ? safe.total : items.length, items };
+    return { total: typeof safe.total === 'number' ? safe.total : items.length, items, received: data.length };
   }
 
   private inboxItem(raw: unknown): WorkdayInboxItem | null {
@@ -3493,13 +3523,25 @@ export class WorkdayClient {
     };
   }
 
-  /** The inbox items of one category that are absence requests. */
+  /** The inbox items of one category that are absence requests, from its
+   *  first `MAX_INBOX_PAGES` pages; `incomplete` when there are more. */
   private async absenceItems(
     category: InboxCategory
   ): Promise<{ items: Array<AbsenceRequestListItem & { task?: string }>; incomplete?: { shown: number; total: number } }> {
-    const { total, items } = await this.getInbox(category);
+    const token = await this.inboxToken();
+    const byUri = new Map<string, WorkdayInboxItem>();
+    let read = 0;
+    let total = 0;
+    for (let page = 0; page < MAX_INBOX_PAGES; page++) {
+      const got = await this.inboxPage(token, category, INBOX_PAGE, read);
+      // An item can shift onto the next page while the pages are being read.
+      for (const i of got.items) if (i.uri && !byUri.has(i.uri)) byUri.set(i.uri, i);
+      read += got.received;
+      total = got.total;
+      if (!got.received || read >= total) break;
+    }
     return {
-      items: items
+      items: [...byUri.values()]
         .filter((i) => i.uri && (/^request time off$/i.test(i.type ?? '') || /^absence request\b/i.test(i.title)))
         .map((i) => ({
           employee: absenceEmployee(i.title),
@@ -3510,7 +3552,7 @@ export class WorkdayClient {
           ...(i.detailsUri ? { detailsUri: i.detailsUri } : {}),
           ...(i.task ? { task: i.task } : {}),
         })),
-      ...(total > items.length ? { incomplete: { shown: items.length, total } } : {}),
+      ...(total > read ? { incomplete: { shown: read, total } } : {}),
     };
   }
 
@@ -3518,20 +3560,41 @@ export class WorkdayClient {
    *  or with `archive` the handled ones. `incomplete` says Workday sent only
    *  part of that list; `hint` says where handled requests are when none
    *  await you (not `note`: the untrusted envelope owns that key, and would
-   *  nest the whole result under `data`). */
-  async listAbsenceRequests(category: InboxCategory = 'actions'): Promise<{
+   *  nest the whole result under `data`). `includeStatus` reads each
+   *  request's own page, for the first `MAX_ABSENCE_STATUSES`. */
+  async listAbsenceRequests(category: InboxCategory = 'actions', opts: { includeStatus?: boolean } = {}): Promise<{
     requests: AbsenceRequestListItem[];
     incomplete?: { shown: number; total: number };
+    statusesRead?: { shown: number; total: number };
     hint?: string;
   }> {
     const { items, incomplete } = await this.absenceItems(category);
-    const requests = items
+    let requests: AbsenceRequestListItem[] = items
       .filter((i) => category === 'archive' || /^review$/i.test(i.task ?? ''))
       .map(({ task: _task, ...item }) => item);
+    const unread = opts.includeStatus ? requests.slice(MAX_ABSENCE_STATUSES) : [];
+    if (opts.includeStatus) {
+      const read = await mapWithConcurrency(
+        requests.slice(0, MAX_ABSENCE_STATUSES),
+        DEFAULT_CRAWL_CONCURRENCY,
+        async (r): Promise<AbsenceRequestListItem> => {
+          try {
+            const page = await this.getRedacted(r.detailsUri ?? r.uri);
+            const status = absenceStatus(parseAbsenceDetails(page).processHistory);
+            return { ...r, ...(status ? { status } : { statusError: 'Its page shows no status.' }) };
+          } catch (e) {
+            if (e instanceof SessionNotAuthenticatedError) throw e;
+            return { ...r, statusError: messageOf(e) };
+          }
+        }
+      );
+      requests = [...read, ...unread];
+    }
     const searched = incomplete ? ` among the ${incomplete.shown} of your ${incomplete.total} inbox items searched` : '';
     return {
       requests,
       ...(incomplete ? { incomplete } : {}),
+      ...(unread.length ? { statusesRead: { shown: MAX_ABSENCE_STATUSES, total: requests.length } } : {}),
       ...(category === 'actions' && !requests.length
         ? {
             hint:
@@ -3542,9 +3605,14 @@ export class WorkdayClient {
     };
   }
 
-  /** The one absence request `which` names, among those given. Undefined for
+  /** The one absence request `which` names, among those given (and, with
+   *  `effective`, only those of that date, YYYY-MM-DD). Undefined for
    *  none; several are refused with each candidate's dates and uri. */
-  private matchAbsence(open: AbsenceRequestListItem[], which: string): AbsenceRequestListItem | undefined {
+  private matchAbsence(
+    open: AbsenceRequestListItem[],
+    which: string,
+    effective?: string
+  ): AbsenceRequestListItem | undefined {
     const w = which.trim();
     let hits: AbsenceRequestListItem[];
     if (w.startsWith('/')) {
@@ -3555,6 +3623,7 @@ export class WorkdayClient {
       const exact = open.filter((e) => e.employee.toLowerCase() === w.toLowerCase());
       hits = exact.length ? exact : open.filter((e) => wordsStartWith(e.employee, parts));
     }
+    if (effective) hits = hits.filter((e) => e.effective?.slice(0, 10) === effective);
     if (hits.length <= 1) return hits[0];
     throw new Error(
       `"${w}" matches more than one absence request: ` +
@@ -3567,7 +3636,7 @@ export class WorkdayClient {
               ` (${e.uri})`
           )
           .join(' | ')}. ` +
-        'Use the full name, or the uri of the one you mean.'
+        'Use the full name, the effective date, or the uri of the one you mean.'
     );
   }
 
@@ -3575,7 +3644,11 @@ export class WorkdayClient {
    *  you means Workday has it in your inbox for review; otherwise your
    *  archive, or the page itself, says what became of it. `known` is the
    *  request as an earlier read found it, for one that has since left both. */
-  private async loadAbsence(which: string, known?: AbsenceRequestListItem): Promise<LoadedAbsence> {
+  private async loadAbsence(
+    which: string,
+    known?: AbsenceRequestListItem,
+    effective?: string
+  ): Promise<LoadedAbsence> {
     let w = which.trim();
     if (/^https?:\/\//i.test(w)) {
       const url = new URL(w);
@@ -3584,8 +3657,9 @@ export class WorkdayClient {
     }
     if (w.startsWith('/')) w = this.resolvePath(w.replace(/%24/g, '$'));
     const { requests, incomplete } = await this.listAbsenceRequests();
-    const open = this.matchAbsence(requests, w);
-    const item = open ?? this.matchAbsence((await this.absenceItems('archive')).items, w) ?? known;
+    const open = this.matchAbsence(requests, w, effective);
+    const archive = open ? undefined : await this.absenceItems('archive');
+    const item = open ?? this.matchAbsence(archive?.items ?? [], w, effective) ?? known;
 
     if (open) {
       // One GET for both readers: the buttons' ids belong to this page load.
@@ -3598,7 +3672,7 @@ export class WorkdayClient {
       return this.withAbsenceStatus({ item: open, awaitingYou: true, details, form: parseAbsenceActions(raw) });
     }
 
-    const page = item ? (item.detailsUri ?? item.uri) : ABSENCE_PAGES.test(w) ? w : undefined;
+    const page = item ? (item.detailsUri ?? item.uri) : ABSENCE_PAGES.test(w) && !effective ? w : undefined;
     const root = page ? await this.getRedacted(page) : undefined;
     const title = root ? parseTask(root).title : undefined;
     const details = root ? parseAbsenceDetails(root) : undefined;
@@ -3606,9 +3680,12 @@ export class WorkdayClient {
       !!item || /absence|time off/i.test([title, ...(details?.processHistory ?? []).map((s) => s.process)].join(' '));
     if (!details || !isAbsence) {
       throw new Error(
-        `No absence request for "${which.trim()}" in your inbox or its archive. Awaiting you: ` +
+        `No absence request for "${which.trim()}"${effective ? ` effective ${effective}` : ''} in your inbox or its archive. Awaiting you: ` +
           `${requests.map((r) => r.employee).join(' | ') || '(none)'}.` +
-          (incomplete ? ` Only ${incomplete.shown} of your ${incomplete.total} inbox items were searched.` : '')
+          (incomplete ? ` Only ${incomplete.shown} of your ${incomplete.total} inbox items were searched.` : '') +
+          (archive?.incomplete
+            ? ` Only ${archive.incomplete.shown} of the ${archive.incomplete.total} items in your archive were searched.`
+            : '')
       );
     }
     return this.withAbsenceStatus({
@@ -3619,16 +3696,16 @@ export class WorkdayClient {
   }
 
   private withAbsenceStatus(loaded: LoadedAbsence): LoadedAbsence {
-    const steps = loaded.details.processHistory.filter((s) => s.status);
-    // A decided request ends with steps nobody had to take.
-    const taken = steps.filter((s) => !/^not required$/i.test(s.status!.trim()));
-    const status = (steps.find(isAwaiting) ?? taken.at(-1) ?? steps.at(-1))?.status;
+    const status = absenceStatus(loaded.details.processHistory);
     return { ...loaded, ...(status ? { status } : {}) };
   }
 
   /** Read one absence request — see `workday_get_absence_request`. */
-  async getAbsenceRequest(which: string, opts: { includeControls?: boolean } = {}): Promise<AbsenceRequest> {
-    const { item, awaitingYou, status, details, form } = await this.loadAbsence(which);
+  async getAbsenceRequest(
+    which: string,
+    opts: { includeControls?: boolean; effective?: string } = {}
+  ): Promise<AbsenceRequest> {
+    const { item, awaitingYou, status, details, form } = await this.loadAbsence(which, undefined, opts.effective);
     return {
       employee: item.employee,
       ...(item.title ? { title: item.title } : {}),
@@ -3651,12 +3728,13 @@ export class WorkdayClient {
     which: string,
     action: AbsenceAction,
     comment?: string,
-    known?: AbsenceRequestListItem
+    known?: AbsenceRequestListItem,
+    effective?: string
   ) {
     const label = ABSENCE_ACTION_LABELS[action];
     const text = comment?.trim() || undefined;
     if (action !== 'approve' && !text) throw new Error(`${label} needs a comment. Nothing was sent.`);
-    const { item, awaitingYou, status, details, form } = await this.loadAbsence(which, known);
+    const { item, awaitingYou, status, details, form } = await this.loadAbsence(which, known, effective);
     const stop = (why: string): Error => new Error(`${why} Nothing was sent.`);
     const who = `The absence request from ${item.employee}`;
     if (!awaitingYou || !form || !item.uri) {
@@ -3704,8 +3782,13 @@ export class WorkdayClient {
   }
 
   /** Plan a decision on one absence request. Sends nothing. */
-  async planAbsenceReview(which: string, action: AbsenceAction, comment?: string): Promise<AbsenceReviewPlan> {
-    return (await this.prepareAbsenceReview(which, action, comment)).plan;
+  async planAbsenceReview(
+    which: string,
+    action: AbsenceAction,
+    comment?: string,
+    effective?: string
+  ): Promise<AbsenceReviewPlan> {
+    return (await this.prepareAbsenceReview(which, action, comment, undefined, effective)).plan;
   }
 
   /**

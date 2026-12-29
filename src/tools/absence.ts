@@ -13,6 +13,13 @@ import { workMeta } from './hints.js';
 
 const REQUEST = 'The employee\'s name (or part, e.g. "Avery"), or the inbox `uri` / `detailsUri`.';
 
+const effectiveArg = () =>
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD.')
+    .optional()
+    .describe('Only the request with this `effective` date (YYYY-MM-DD), to tell one employee\'s requests apart.');
+
 /**
  * Absence requests waiting for your decision: read one, and — behind the
  * fleet confirm gate — approve, deny or send it back.
@@ -52,6 +59,14 @@ export function registerAbsenceTools(server: McpServer, client: WorkdayClient): 
             'What to list: `actions` (default) for requests awaiting you, `archive` for handled ones. Ignored with ' +
               '`request`, which searches both.'
           ),
+        effective: effectiveArg(),
+        includeStatus: z
+          .boolean()
+          .default(false)
+          .describe(
+            'When listing, add each request\'s `status` (Approved, Denied, …). Reads one page per request, for the ' +
+              'first 25; `statusesRead` says when there were more.'
+          ),
         includeControls: z
           .boolean()
           .default(false)
@@ -61,11 +76,15 @@ export function registerAbsenceTools(server: McpServer, client: WorkdayClient): 
           ),
       }),
     },
-    async ({ request, category, includeControls, view }) =>
-      viewResponse(
+    async ({ request, category, effective, includeStatus, includeControls, view }) => {
+      if (effective && !request) throw new Error('`effective` picks one of an employee\'s requests: give `request` too.');
+      return viewResponse(
         view,
-        request ? await client.getAbsenceRequest(request, { includeControls }) : await client.listAbsenceRequests(category)
-      )
+        request
+          ? await client.getAbsenceRequest(request, { includeControls, effective })
+          : await client.listAbsenceRequests(category, { includeStatus })
+      );
+    }
   );
 
   server.registerTool(
@@ -90,15 +109,16 @@ export function registerAbsenceTools(server: McpServer, client: WorkdayClient): 
       },
       inputSchema: z.object({
         request: z.string().min(1).describe(REQUEST),
+        effective: effectiveArg(),
         action: z.enum(['approve', 'deny', 'send_back']).describe('The decision.'),
         comment: z.string().optional().describe('Comment to the employee. Required for `deny` and `send_back`.'),
         confirmToken: confirmTokenParam,
       }),
     },
-    async ({ request, action, comment, confirmToken }, ctx) => {
+    async ({ request, effective, action, comment, confirmToken }, ctx) => {
       // Re-plan from a FRESH read on every call: a request that stopped
       // awaiting the user fails here, before any token is honoured.
-      const plan = await client.planAbsenceReview(request, action, comment);
+      const plan = await client.planAbsenceReview(request, action, comment, effective);
       const gate = await confirmWrite(ctx, {
         tool: 'workday_review_absence_request',
         action: `absence.${action}`,
@@ -107,7 +127,7 @@ export function registerAbsenceTools(server: McpServer, client: WorkdayClient): 
         target: plan.item.uri,
         revision: plan.revision,
         payload: plan.preview,
-        args: { request, action, comment },
+        args: { request, effective, action, comment },
         preview: {
           warning:
             'This decision is sent on in Workday and cannot be undone here. This server\'s absence review has not yet ' +

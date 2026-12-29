@@ -32,6 +32,10 @@ interface World {
   noHistory?: boolean;
   inboxDownAfterCommit?: boolean;
   committed?: boolean;
+  /** Every inbox page read, as "<category> <offset>". */
+  pages?: string[];
+  /** One request's details page; 'down' fails it, undefined is the default. */
+  detail?: (path: string) => unknown;
   /** The inbox's own count, when it sent only part of itself. */
   inboxTotal?: number;
 }
@@ -54,10 +58,17 @@ class Fake implements WorkdayTransport {
       if (w.committed && w.inboxDownAfterCommit) return ok({ error: 'down' }, 500);
       const archive = init.path.includes('category=Archive');
       const data = archive ? w.archive : w.inbox;
-      return ok({ total: (archive ? undefined : w.inboxTotal) ?? data.length, data });
+      const q = new URLSearchParams(init.path.split('?')[1]);
+      const [offset, limit] = [Number(q.get('offset')), Number(q.get('limit'))];
+      w.pages?.push(`${q.get('category')} ${offset}`);
+      // As live: a limit over 100 is refused, and `total` counts everything.
+      if (limit > 100) return ok({ error: 'limit' }, 400);
+      return ok({ total: (archive ? undefined : w.inboxTotal) ?? data.length, data: data.slice(offset, offset + limit) });
     }
     if (init.method === 'GET' && /\/inst\/780\$\d+\//.test(init.path)) return ok(reviewPage(w.review));
     if (init.method === 'GET' && /\/inst\/795\$\d+\//.test(init.path)) {
+      const own = w.detail?.(init.path);
+      if (own !== undefined) return own === 'down' ? ok({ error: 'down' }, 500) : ok(own);
       return ok(w.noHistory ? { widget: 'root', title: 'Absence Request', body: { widget: 'vbox', children: [] } } : detailsPage(w.status, undefined, w.steps));
     }
     if (init.method === 'POST' && init.path === FLOW) {
@@ -157,6 +168,114 @@ describe('listAbsenceRequests', () => {
 
   it('adds no hint to an empty archive', async () => {
     expect(await setup().client.listAbsenceRequests('archive')).toEqual({ requests: [] });
+  });
+});
+
+const many = (n: number, from = 100) => Array.from({ length: n }, (_, i) => absenceInboxItem(`Person ${from + i}`, String(from + i)));
+
+describe('inbox paging', () => {
+  it('reads past the first 100 items', async () => {
+    const { client, w } = setup({ archive: [...many(130), absenceInboxItem('Casey Moss', '21')], pages: [] });
+    const res = await client.listAbsenceRequests('archive');
+    expect(res.requests).toHaveLength(131);
+    expect(res).not.toHaveProperty('incomplete');
+    expect(w.pages).toEqual(['Archive 0', 'Archive 100']);
+    expect(await client.getAbsenceRequest('Casey Moss')).toMatchObject({ employee: 'Casey Moss' });
+  });
+
+  it('lists an item once when it moves to the next page between reads', async () => {
+    const { client } = setup({ archive: [...many(100), absenceInboxItem('Person 199', '199'), absenceInboxItem('Casey Moss', '21')] });
+    expect((await client.listAbsenceRequests('archive')).requests).toHaveLength(101);
+  });
+
+  it('stops at 500 items and says the search was partial, archive included', async () => {
+    const { client, w } = setup({ inbox: [], archive: many(620), pages: [] });
+    expect((await client.listAbsenceRequests('archive')).incomplete).toEqual({ shown: 500, total: 620 });
+    expect(w.pages).toHaveLength(5);
+    await expect(client.getAbsenceRequest('Casey Moss')).rejects.toThrow(/No absence request.*Only 500 of the 620 items in your archive were searched/s);
+  });
+});
+
+describe('listAbsenceRequests with statuses', () => {
+  const at = (n: string) => (path: string) => path.includes(`795$${n}/`);
+
+  it('reads no request pages unless asked', async () => {
+    const { client } = setup({ archive: many(1), detail: () => 'down' });
+    expect((await client.listAbsenceRequests('archive')).requests[0]).not.toHaveProperty('status');
+  });
+
+  it('gives each request the status its own page shows', async () => {
+    const { client, w } = setup({
+      archive: [absenceInboxItem('Avery Stone', '11'), absenceInboxItem('Casey Moss', '21')],
+      detail: (p) => detailsPage(undefined, undefined, decidedSteps(at('21')(p) ? 'Denied' : 'Approved')),
+    });
+    const res = await client.listAbsenceRequests('archive', { includeStatus: true });
+    expect(res.requests.map((r) => [r.employee, r.status])).toEqual([['Avery Stone', 'Approved'], ['Casey Moss', 'Denied']]);
+    expect(res).not.toHaveProperty('statusesRead');
+    expect(w.posts).toEqual([]);
+  });
+
+  it('keeps the list when one page fails, and says which', async () => {
+    const { client } = setup({
+      archive: [absenceInboxItem('Avery Stone', '11'), absenceInboxItem('Casey Moss', '21')],
+      detail: (p) => (at('21')(p) ? 'down' : undefined),
+      status: 'Approved',
+    });
+    const [a, b] = (await client.listAbsenceRequests('archive', { includeStatus: true })).requests;
+    expect(a).toMatchObject({ status: 'Approved' });
+    expect(b).not.toHaveProperty('status');
+    expect(b!.statusError).toMatch(/500/);
+  });
+
+  it('says when a page shows no status', async () => {
+    const { client } = setup({ archive: many(1), noHistory: true });
+    expect((await client.listAbsenceRequests('archive', { includeStatus: true })).requests[0]!.statusError).toMatch(/no status/i);
+  });
+
+  it('reads at most 25, and says so', async () => {
+    let reads = 0;
+    const { client } = setup({ archive: many(30), detail: () => (reads++, undefined) });
+    const res = await client.listAbsenceRequests('archive', { includeStatus: true });
+    expect(res.requests).toHaveLength(30);
+    expect(reads).toBe(25);
+    expect(res.statusesRead).toEqual({ shown: 25, total: 30 });
+  });
+});
+
+describe('picking a request by name and effective date', () => {
+  const two = () => [
+    absenceInboxItem('Avery Stone', '11', 'Review', '2026-12-09T08:00:00.000Z'),
+    absenceInboxItem('Avery Stone', '15', 'Review', '2026-12-28'),
+  ];
+
+  it.each([['2026-12-09', '780$11'], ['2026-12-28', '780$15']])('%s picks %s', async (effective, id) => {
+    const { client } = setup({ inbox: [], archive: two() });
+    expect((await client.getAbsenceRequest('Avery', { effective })).uri).toContain(id);
+  });
+
+  it('still refuses two on the same date', async () => {
+    const { client } = setup({ inbox: [absenceInboxItem('Avery Stone', '11', 'Review', '2026-12-09'), absenceInboxItem('Avery Reed', '12', 'Review', '2026-12-09')] });
+    await expect(client.getAbsenceRequest('Avery', { effective: '2026-12-09' })).rejects.toThrow(/more than one/);
+  });
+
+  it('never falls back to a request on another date, even by uri', async () => {
+    const { client } = setup({ inbox: two() });
+    for (const which of ['Avery', REVIEW_URI]) {
+      await expect(client.getAbsenceRequest(which, { effective: '2026-01-01' })).rejects.toThrow(/No absence request.*effective 2026-01-01/s);
+    }
+  });
+
+  it('finds a handled request behind an open one on another date', async () => {
+    const [handled, open] = two();
+    const { client } = setup({ inbox: [open!], archive: [handled!], status: 'Approved' });
+    expect(await client.getAbsenceRequest('Avery', { effective: '2026-12-09' })).toMatchObject({ awaitingYou: false, status: 'Approved' });
+  });
+
+  it('plans a review of the one picked, and only that one', async () => {
+    const { client, w } = setup({ inbox: two() });
+    await expect(client.planAbsenceReview('Avery', 'approve')).rejects.toThrow(/more than one/);
+    expect((await client.planAbsenceReview('Avery', 'approve', undefined, '2026-12-28')).item.uri).toContain('780$15');
+    expect(w.posts).toEqual([]);
   });
 });
 
