@@ -39,16 +39,16 @@ describe('workday_get_absence_request', () => {
     expect(await annotations('workday_get_absence_request')).toMatchObject({ readOnlyHint: true });
   });
 
-  it.each([[{}, 'actions'], [{ category: 'archive' }, 'archive']])('lists %j from %s', async (args, category) => {
+  it.each([[{}, 'actions', false], [{ category: 'archive', includeStatus: true }, 'archive', true]])('lists %j from %s', async (args, category, includeStatus) => {
     const { client, json } = await harness();
     const spy = vi.spyOn(client, 'listAbsenceRequests').mockResolvedValue({ requests: [] });
     await json('workday_get_absence_request', args);
-    expect(spy).toHaveBeenCalledWith(category);
+    expect(spy).toHaveBeenCalledWith(category, { includeStatus });
   });
 
   it('keeps `requests` at the top level when the list is empty', async () => {
     const { client, json } = await harness();
-    vi.spyOn(client, 'getInbox').mockResolvedValue({ total: 0, items: [] });
+    vi.spyOn(client as never as { absenceItems: () => unknown }, 'absenceItems').mockResolvedValue({ items: [] });
     const res = await json('workday_get_absence_request');
     expect(res).toMatchObject({ untrusted_content: true, requests: [] });
     expect(res.hint).toContain('category: "archive"');
@@ -58,8 +58,18 @@ describe('workday_get_absence_request', () => {
   it('reads the one named', async () => {
     const { client, json } = await harness();
     const spy = vi.spyOn(client, 'getAbsenceRequest').mockResolvedValue({ employee: 'Avery Stone' } as never);
-    await json('workday_get_absence_request', { request: 'Avery', includeControls: true });
-    expect(spy).toHaveBeenCalledWith('Avery', { includeControls: true });
+    await json('workday_get_absence_request', { request: 'Avery', includeControls: true, effective: '2026-12-09' });
+    expect(spy).toHaveBeenCalledWith('Avery', { includeControls: true, effective: '2026-12-09' });
+  });
+
+  it('refuses an effective date with no request, or one that is not a date', async () => {
+    const { client, h } = await harness();
+    const spy = vi.spyOn(client, 'listAbsenceRequests');
+    for (const effective of ['2026-12-09', '12/09/2026']) {
+      const res = await h.callTool('workday_get_absence_request', { effective }).catch((e: Error) => ({ isError: true, e }));
+      expect(res.isError).toBe(true);
+    }
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 
@@ -92,6 +102,7 @@ describe('workday_review_absence_request — confirm-token gated', () => {
     ['another state of the request', plan('approve', 'r2'), ARGS],
     ['another action', plan('deny'), { ...ARGS, action: 'deny', comment: 'no' }],
     ['another comment', plan(), { ...ARGS, comment: 'added' }],
+    ['another effective date', plan(), { ...ARGS, effective: '2026-12-28' }],
   ])('refuses a token minted for %s', async (_n, next, args) => {
     const { client, h, text } = await harness();
     const spy = vi.spyOn(client, 'planAbsenceReview').mockResolvedValue(plan());

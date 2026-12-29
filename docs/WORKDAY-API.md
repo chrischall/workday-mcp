@@ -553,6 +553,8 @@ Implemented by `workday_get_absence_request` /
   to. What a popup holds is not read as the page's own controls.
 - A Process History step nobody takes has person "0"; an empty comment is
   `&#xa;`.
+- `inboxItems` honours `offset`, and refuses a `limit` of 200 (100 works);
+  `total` counts the whole category (read 2026-12-29).
 - A decided request (read 2026-12-29) is in the inbox archive. Its history runs
   Request Time Off "Step Completed", Approval by Absence Partner "Not
   Required", Approval by Manager "Approved", then six more "Not Required"
