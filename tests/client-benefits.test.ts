@@ -124,7 +124,34 @@ const currentGrid = page(
   ])
 );
 
-const electionsCards = page('Current Benefit Elections', {
+// A future-dated election as the live pages show it (2026-12-29): on the
+// landing page the plan is a `commandButton`, which parses to a reference and
+// no cell text; on the "View as Grid" page it is a moniker like any other.
+const futureGrid = (planCell: unknown) =>
+  grid('Future Benefit Elections and Costs', ELECTION_COLS, [
+    electionRow('', '$50.00', '$20.00', { 'Benefit Plan': planCell, 'Coverage Begin Date': { widget: 'date', value: '01/01/2027' } }),
+    {
+      'Employee Cost (Per Pay Period (Semi-Monthly))': txt('$50.00'),
+      'Employer Contribution (Per Pay Period (Semi-Monthly))': txt('$20.00'),
+    },
+  ]);
+const planButton = (label: string) => ({
+  widget: 'commandButton',
+  label,
+  uri: '/acme/inst/542$77/rel-task/2998$43660',
+  httpMethod: 'GET',
+  actionId: 'view',
+});
+const FUTURE_PLAN = 'USA HSA - Acme Savings';
+const FUTURE = {
+  costPeriod: 'Per Pay Period (Semi-Monthly)',
+  elections: [
+    { plan: FUTURE_PLAN, coverage: 'Associate + Child(ren)', coverageBegins: '01/01/2027', youPay: '$50.00', companyPays: '$20.00' },
+  ],
+  totals: { youPay: '$50.00', companyPays: '$20.00' },
+};
+
+const viewAsGrid = {
   widget: 'hbox',
   children: [
     {
@@ -136,7 +163,15 @@ const electionsCards = page('Current Benefit Elections', {
       values: [{ label: 'Pat Doe', uri: '/acme/inst/247$1/rel-task/2998$50668', httpMethod: 'GET' }],
     },
   ],
-});
+};
+const electionsCards = page('Current Benefit Elections', viewAsGrid);
+const landingWithFuture = page('Current Benefit Elections', viewAsGrid, futureGrid(planButton(FUTURE_PLAN)));
+const currentAndFuture = {
+  ...currentGrid,
+  body: { widget: 'vbox', children: [...currentGrid.body.children, futureGrid(mon([FUTURE_PLAN, '542$77']))] },
+};
+const LANDING = '/acme/inst/247$1/rel-task/2998$3281.htmld';
+const AS_GRID = '/acme/inst/247$1/rel-task/2998$50668.htmld';
 
 const dependents = page(
   'Dependents',
@@ -187,6 +222,51 @@ describe('getBenefits', () => {
       ],
       totals: { youPay: '$107.00', companyPays: '$609.00' },
     });
+  });
+
+  describe('with a future-dated election', () => {
+    it('follows "View as Grid" past a populated future grid, and keeps the two apart', async () => {
+      const { client: before } = makeClient();
+      const { client } = makeClient({ [LANDING]: landingWithFuture, [AS_GRID]: currentAndFuture });
+      const res = await client.getBenefits();
+      expect(res).toEqual({ ...(await before.getBenefits()), futureElections: FUTURE });
+    });
+
+    it('takes the future elections from the landing page when the grid page has none', async () => {
+      const { client } = makeClient({ [LANDING]: landingWithFuture });
+      const res = await client.getBenefits();
+      expect(res.elections).toHaveLength(3);
+      expect(res.totals).toEqual({ youPay: '$107.00', companyPays: '$609.00' });
+      expect(res.futureElections).toEqual(FUTURE);
+    });
+
+    it('does not follow the link when the page already shows the current grid', async () => {
+      const { client, transport } = makeClient({ [LANDING]: currentAndFuture });
+      expect((await client.getBenefits()).elections).toHaveLength(3);
+      expect(transport.calls.map((c) => c.path)).not.toContain(AS_GRID);
+    });
+
+    it.each([
+      ['the grid page has only the future one', { [AS_GRID]: page('Pat Doe', futureGrid(mon([FUTURE_PLAN, '542$77']))) }],
+      ['there is no "View as Grid" link', { [LANDING]: page('Current Benefit Elections', futureGrid(planButton(FUTURE_PLAN))) }],
+    ])('refuses to pass it off as current when %s', async (_n, routes) => {
+      const { client } = makeClient({ [LANDING]: landingWithFuture, ...routes });
+      await expect(client.getBenefits()).rejects.toThrow(/current elections.*only future-dated elections/is);
+    });
+  });
+
+  it('reads a grid this tenant labels its own way', async () => {
+    const own = { ...currentGrid, body: { widget: 'vbox', children: [{ ...(currentGrid.body.children[0] as object), label: 'My Coverage' }] } };
+    const { client } = makeClient({ [AS_GRID]: own });
+    expect((await client.getBenefits()).elections).toHaveLength(3);
+  });
+
+  it('says so, rather than answering with an empty list, when a grid names no plan', async () => {
+    const totalsOnly = page('Pat Doe', grid('Current Benefit Elections and Costs', ELECTION_COLS, [
+      { 'Employee Cost (Per Pay Period (Semi-Monthly))': txt('$107.00') },
+    ]));
+    const { client } = makeClient({ [AS_GRID]: totalsOnly });
+    await expect(client.getBenefits()).rejects.toThrow(/current elections/i);
   });
 
   it('reads the other Benefits views as rows', async () => {
@@ -296,6 +376,16 @@ const ENROLL = {
 };
 
 describe('getBenefitEnrollment', () => {
+  it('compares costs with the current elections, not a future-dated one', async () => {
+    const plain = await makeClient(ENROLL).client.getBenefitEnrollment();
+    const { client } = makeClient({ ...ENROLL, [LANDING]: landingWithFuture, [AS_GRID]: currentAndFuture });
+    const res = await client.getBenefitEnrollment();
+    expect(res.costChanges).toEqual(plain.costChanges);
+    expect(res.totals).toEqual(plain.totals);
+    expect(res.totals?.youPay?.now).toBe('$107.00');
+    expect(res.errors).toEqual(plain.errors);
+  });
+
   it('reads the open event: its window, what is elected, what changed in cost, and every plan on offer', async () => {
     const { client } = makeClient(ENROLL);
     const res = await client.getBenefitEnrollment();

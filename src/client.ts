@@ -97,6 +97,7 @@ import {
 import {
   changeSummaryXml,
   electionsFromGrid,
+  type WorkdayElectionsTable,
   hasWidget,
   isSavedPage,
   isSubmittedPage,
@@ -311,6 +312,9 @@ export interface WorkdayBenefits {
   costPeriod?: string;
   elections?: WorkdayBenefitElection[];
   totals?: { youPay?: string; companyPays?: string };
+  /** Elections that start later, with their own totals — never part of
+   *  `elections` or `totals`. */
+  futureElections?: WorkdayElectionsTable;
   /** The other views' rows, keyed by column. */
   rows?: Array<Record<string, string>>;
   incomplete?: { shown: number; total: number };
@@ -2514,7 +2518,8 @@ export class WorkdayClient {
   /**
    * Your benefits, read from your own Benefits catalog by label:
    * `elections` (default) — every current election with coverage, covered
-   * dependents, beneficiaries and per-pay-period cost to you and the company;
+   * dependents, beneficiaries and per-pay-period cost to you and the company,
+   * and apart from them any future-dated elections (`futureElections`);
    * `dependents`, `beneficiaries`, `history` — those views' rows. All GETs.
    */
   async getBenefits(show: BenefitsView = 'elections'): Promise<WorkdayBenefits> {
@@ -2536,7 +2541,7 @@ export class WorkdayClient {
           `${tasks.map((t) => t.label).join(' | ') || '(none)'}.`
       );
     }
-    let page = await this.getTask(task.uri);
+    const page = await this.getTask(task.uri);
     if (show !== 'elections') {
       const rows = page.grids.flatMap((g) => g.rows.map((r) => r.cells));
       const total = page.grids.reduce((n, g) => n + (g.totalRowCount ?? g.rows.length), 0);
@@ -2544,19 +2549,32 @@ export class WorkdayClient {
     }
     // The elections page is a deck of cards; its "View as Grid" (a GET view)
     // is the same data as one table with dates, dependents and both costs.
-    if (!page.grids.some((g) => g.rows.length)) {
+    // With a future-dated election the deck also shows a grid of just those,
+    // so a grid is chosen by its label, never because it has rows.
+    const isFuture = (g: WorkdayGrid): boolean => /\bfuture\b/i.test(g.label);
+    const isCurrent = (g: WorkdayGrid): boolean => /\bcurrent\b/i.test(g.label) && !isFuture(g);
+    let grids = page.grids.filter((g) => g.rows.length);
+    if (!grids.some(isCurrent)) {
       const links = [...page.childCards, ...page.navigation, ...page.relatedTasks];
       const asGrid = links.find((l) => /grid/i.test(l.label) && l.uri);
-      if (asGrid?.uri) page = await this.getTask(asGrid.uri);
+      if (asGrid?.uri) grids = [...(await this.getTask(asGrid.uri)).grids.filter((g) => g.rows.length), ...grids];
     }
-    const grid = page.grids.find((g) => g.rows.length);
-    if (!grid) {
+    const futureGrid = grids.find(isFuture);
+    // Any other label is taken as this tenant's own name for the current grid.
+    const grid = grids.find(isCurrent) ?? grids.find((g) => !isFuture(g));
+    const current = grid ? electionsFromGrid(grid) : undefined;
+    if (!current?.elections.length) {
       throw new Error(
-        `"${task.label}" did not return an elections table. Open it in your browser and pass its ` +
+        `"${task.label}" did not return a table of your current elections` +
+          `${futureGrid ? ', only future-dated elections' : ''}. Open it in your browser and pass its ` +
           'URL to `workday_get_task` to see what it returns.'
       );
     }
-    return { matched: task.label, ...electionsFromGrid(grid) };
+    return {
+      matched: task.label,
+      ...current,
+      ...(futureGrid ? { futureElections: electionsFromGrid(futureGrid) } : {}),
+    };
   }
 
   /**

@@ -31,7 +31,8 @@ export function registerBenefitTools(server: McpServer, client: WorkdayClient): 
       description: untrustedDescription(
         'Read your current benefit elections: each plan (medical, dental, vision, HSA/FSA, life, ' +
           '401k…) with its coverage level, start dates, covered dependents, beneficiaries, and what ' +
-          'you and the company pay per pay period, plus the totals. `show` switches to your ' +
+          'you and the company pay per pay period, plus the totals. Elections that start later are in ' +
+          '`futureElections`, with their own totals. `show` switches to your ' +
           '`dependents`, `beneficiaries`, or election `history` instead. For an open enrollment ' +
           'event (plans on offer, next year\'s costs, the deadline) use ' +
           '`workday_get_benefit_enrollment`. Read-only.'

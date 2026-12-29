@@ -356,6 +356,10 @@ All plain GETs, every hop matched by LABEL:
   (each "(Per Pay Period (Semi-Monthly))"). The last row has no plan — it is
   the totals. Dependents/Beneficiaries cells join names with ", "; the row's
   references name each one exactly.
+  With a future-dated election (read 2026-12-29) the card page itself also
+  shows a grid, "Future Benefit Elections and Costs", whose Benefit Plan cell
+  is a `commandButton` (a reference, no cell text); the "View as Grid" page
+  then has both grids, "Current …" first.
 - **An open event** is an inbox item whose type is "Change Benefits for …"
   and whose task is "Open" (the same type with task "To Do" is a leftover
   step such as dependent documentation). Its `taskToExecute` GET is
