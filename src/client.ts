@@ -132,6 +132,31 @@ const TYPED_REDACT_MAX_DEPTH = 256;
 const FIRST_CALL_ATTEMPTS = 3;
 const FIRST_CALL_WINDOW_MS = 150_000;
 
+// A bridge that has answered can still stall: on 2026-12-29 nine reads in a row
+// each waited out fetchproxy's timeout and its retry, ~62 s apiece. After this
+// many timeouts in a row, a GET waits only STALLED_WAIT_MS until one is answered.
+const STALLED_AFTER_TIMEOUTS = 2;
+const STALLED_WAIT_MS = 10_000;
+
+/** A GET given the short wait because the bridge has stopped answering. Still a
+ *  `FetchproxyTimeoutError`, so the healthcheck classifies it as one. */
+class BridgeStalledError extends FetchproxyTimeoutError {
+  constructor(url: string, role: BridgeStatus['role'], timeouts: number) {
+    super({ url, timeoutMs: STALLED_WAIT_MS, role });
+    this.name = 'BridgeStalledError';
+    const next =
+      role === 'peer'
+        ? 'Requests go through another MCP process that holds the bridge port, and it may be hung: ' +
+          'restart your other MCP servers, or the apps running them.'
+        : 'Check that your browser is open with a signed-in Workday tab and the ContextMint Bridge ' +
+          'extension is on, then reload that Workday tab.';
+    this.message =
+      `The browser bridge has stopped answering (role: ${role ?? 'unknown'}): the last ${timeouts} ` +
+      `requests timed out, and ${url} got no answer within ${STALLED_WAIT_MS / 1000} s. ${next} ` +
+      'Then run workday_healthcheck. Reads go back to the full wait once one is answered.';
+  }
+}
+
 const DEFAULT_HOST = 'wd5.myworkday.com';
 
 // Re-export the shared "go authenticate" error so tool code (and the
@@ -1112,6 +1137,9 @@ export class WorkdayClient {
 
   /** Whether the bridge has answered a request yet in this process. */
   private bridgeAnswered = false;
+  /** Timeouts since the bridge last answered, and when that was. */
+  private timeoutsInARow = 0;
+  private lastAnswerAt = 0;
 
   /**
    * Every transport round trip goes through here. Until the bridge has
@@ -1119,15 +1147,16 @@ export class WorkdayClient {
    * connecting — is tried again (see `FIRST_CALL_ATTEMPTS`). A POST is never
    * retried: it may write, and every flow starts with a GET anyway. Other
    * errors (no Workday tab, bridge down) are not a slow connection and
-   * surface at once.
+   * surface at once. Once it HAS answered, a run of timeouts shortens the wait
+   * for GETs (see `STALLED_AFTER_TIMEOUTS`); a POST always gets the full one.
    */
   private async send(init: FetchInit): Promise<FetchResult> {
     const started = Date.now();
     for (let attempt = 1; ; attempt++) {
       try {
-        const result = await this.transport.fetch(init);
-        this.bridgeAnswered = true;
-        return result;
+        return await (init.method === 'GET' && this.timeoutsInARow >= STALLED_AFTER_TIMEOUTS
+          ? this.fetchBriefly(init)
+          : this.fetchTracked(init));
       } catch (e) {
         const patient =
           !this.bridgeAnswered &&
@@ -1137,6 +1166,46 @@ export class WorkdayClient {
           Date.now() - started < FIRST_CALL_WINDOW_MS;
         if (!patient) throw e;
       }
+    }
+  }
+
+  /** One transport round trip, recording whether the bridge answered it. */
+  private async fetchTracked(init: FetchInit): Promise<FetchResult> {
+    const started = Date.now();
+    try {
+      const result = await this.transport.fetch(init);
+      this.bridgeAnswered = true;
+      this.timeoutsInARow = 0;
+      this.lastAnswerAt = Date.now();
+      return result;
+    } catch (e) {
+      // A request sent before the last answer says nothing about the bridge now.
+      if (this.bridgeAnswered && e instanceof FetchproxyTimeoutError && started >= this.lastAnswerAt) {
+        this.timeoutsInARow++;
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * A GET on a stalled bridge: give up after `STALLED_WAIT_MS`. The request
+   * itself runs on, so an answer that comes later still ends the stall.
+   */
+  private async fetchBriefly(init: FetchInit): Promise<FetchResult> {
+    const timeouts = this.timeoutsInARow;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        this.fetchTracked(init),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new BridgeStalledError(`https://${this.host}${init.path}`, this.transport.status().role, timeouts)),
+            STALLED_WAIT_MS
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

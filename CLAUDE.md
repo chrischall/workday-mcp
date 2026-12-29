@@ -33,7 +33,8 @@ every request rides the user's signed-in `*.myworkday.com` tab.
   `.htmld`), error mapping (non-2xx, SSO/sign-in bounce →
   `SessionNotAuthenticatedError`), first-call patience (`send`: until the bridge has
   answered once in this process, a timed-out GET is retried — the extension
-  can take 2–60+ s to connect; POSTs are never retried), and the composed reads: `crawl` (hub → child
+  can take 2–60+ s to connect; POSTs are never retried; after two timeouts
+  in a row a GET waits 10 s, not ~62, and the error names the bridge role), and the composed reads: `crawl` (hub → child
   cards, bounded by depth/maxCards/visited), `resolveApp`/`openApp` (by LABEL,
   never a captured id), `getWorker`/`getWorkerTask`/`getOrgChart`,
   `getTeam`/`getReviews`/`getReview`/`getFeedback`, `getRequestForm`,
