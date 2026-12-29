@@ -27,11 +27,11 @@ export function registerAbsenceTools(server: McpServer, client: WorkdayClient): 
     {
       title: 'Read an absence request',
       description: untrustedDescription(
-        'List the absence (time off) requests awaiting your review; or pass `request` to read one — the ' +
+        'List the absence (time off) requests awaiting your review, or with `category: "archive"` the ones already ' +
+          'handled (an empty default list does not mean a request does not exist); or pass `request` to read one — the ' +
           'employee, each date with type, amount and unit, the total, any balance shown, previous requests ' +
           'with status, the process history, and the `actions` the page offers (`supported` says whether ' +
-          '`workday_review_absence_request` can press it). A request you already handled is read from your ' +
-          'inbox archive. Read-only.'
+          '`workday_review_absence_request` can press it). `request` finds handled requests too. Read-only.'
       ),
       _meta: workMeta('lookup', {
         aliases: ['time off request', 'absence request', 'vacation request', 'pto approval', 'leave request'],
@@ -45,6 +45,13 @@ export function registerAbsenceTools(server: McpServer, client: WorkdayClient): 
       inputSchema: z.object({
         view: viewArg(),
         request: z.string().min(1).optional().describe(`${REQUEST} Omit to list.`),
+        category: z
+          .enum(['actions', 'archive'])
+          .default('actions')
+          .describe(
+            'What to list: `actions` (default) for requests awaiting you, `archive` for handled ones. Ignored with ' +
+              '`request`, which searches both.'
+          ),
         includeControls: z
           .boolean()
           .default(false)
@@ -54,10 +61,10 @@ export function registerAbsenceTools(server: McpServer, client: WorkdayClient): 
           ),
       }),
     },
-    async ({ request, includeControls, view }) =>
+    async ({ request, category, includeControls, view }) =>
       viewResponse(
         view,
-        request ? await client.getAbsenceRequest(request, { includeControls }) : await client.listAbsenceRequests()
+        request ? await client.getAbsenceRequest(request, { includeControls }) : await client.listAbsenceRequests(category)
       )
   );
 

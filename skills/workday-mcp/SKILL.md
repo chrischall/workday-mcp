@@ -189,8 +189,10 @@ Workday specifics:
   written. Verified by re-reading the form; Submit has not yet been
   exercised live.
 - **`workday_get_absence_request`** — the absence (time off) requests awaiting
-  your review, or with `request` (the employee's name, or the inbox `uri` /
-  `detailsUri`) one of them: `dates` (type, amount, unit), `total`,
+  your review; with `category: "archive"` the ones already handled (an empty
+  default list does not mean a request does not exist); or with `request` (the
+  employee's name, or the inbox `uri` / `detailsUri`) one of them, handled or
+  not: `status`, `dates` (type, amount, unit), `total`,
   `balances` when shown, `previousRequests`, `processHistory`, `awaitingYou`,
   and the `actions` the page offers, each `supported` or with `why` not.
   `unparsedRows` carries the request's rows when they could not all be typed.

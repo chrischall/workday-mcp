@@ -39,6 +39,13 @@ describe('workday_get_absence_request', () => {
     expect(await annotations('workday_get_absence_request')).toMatchObject({ readOnlyHint: true });
   });
 
+  it.each([[{}, 'actions'], [{ category: 'archive' }, 'archive']])('lists %j from %s', async (args, category) => {
+    const { client, json } = await harness();
+    const spy = vi.spyOn(client, 'listAbsenceRequests').mockResolvedValue({ requests: [] });
+    await json('workday_get_absence_request', args);
+    expect(spy).toHaveBeenCalledWith(category);
+  });
+
   it('reads the one named', async () => {
     const { client, json } = await harness();
     const spy = vi.spyOn(client, 'getAbsenceRequest').mockResolvedValue({ employee: 'Avery Stone' } as never);
