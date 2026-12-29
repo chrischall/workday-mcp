@@ -46,6 +46,15 @@ describe('workday_get_absence_request', () => {
     expect(spy).toHaveBeenCalledWith(category);
   });
 
+  it('keeps `requests` at the top level when the list is empty', async () => {
+    const { client, json } = await harness();
+    vi.spyOn(client, 'getInbox').mockResolvedValue({ total: 0, items: [] });
+    const res = await json('workday_get_absence_request');
+    expect(res).toMatchObject({ untrusted_content: true, requests: [] });
+    expect(res.hint).toContain('category: "archive"');
+    expect(res).not.toHaveProperty('data');
+  });
+
   it('reads the one named', async () => {
     const { client, json } = await harness();
     const spy = vi.spyOn(client, 'getAbsenceRequest').mockResolvedValue({ employee: 'Avery Stone' } as never);
