@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.11.0](https://github.com/chrischall/workday-mcp/compare/v1.10.1...v1.11.0) (2026-12-30)
+
+
+### Features
+
+* **absence:** find a request by date, search a long archive, and list statuses ([#243](https://github.com/chrischall/workday-mcp/issues/243)) ([f24cea1](https://github.com/chrischall/workday-mcp/commit/f24cea161a8f029e8be55b27021b1d339e99665b))
+* **absence:** list handled absence requests, and report the decision as their status ([#240](https://github.com/chrischall/workday-mcp/issues/240)) ([3c31760](https://github.com/chrischall/workday-mcp/commit/3c31760137ad9060218be7e0b82471fef9bd32b3))
+
+
+### Bug Fixes
+
+* **absence:** keep an empty absence list in the same shape as a full one ([#241](https://github.com/chrischall/workday-mcp/issues/241)) ([1509a25](https://github.com/chrischall/workday-mcp/commit/1509a2566d667436f6a9b5b10b8894648bf9dc6c))
+* **deps:** Bump @fetchproxy/server from 3.9.0 to 3.10.0 in the production-dependencies group ([#238](https://github.com/chrischall/workday-mcp/issues/238)) ([3c3670e](https://github.com/chrischall/workday-mcp/commit/3c3670eed362b0ff2bdf639bf76b24a75d82e46d))
+* **deps:** bump @fetchproxy/server to 3.10.1 so a hung bridge host no longer stalls requests ([#245](https://github.com/chrischall/workday-mcp/issues/245)) ([53dd0e2](https://github.com/chrischall/workday-mcp/commit/53dd0e2f13b842f89462dd45d06c4591bf8ea139))
+* return current benefit elections when a future one exists, and fail fast when the bridge stalls ([#244](https://github.com/chrischall/workday-mcp/issues/244)) ([3239259](https://github.com/chrischall/workday-mcp/commit/3239259d3992deed79e448b82fa98ca00612eff8))
+
 ## [1.10.1](https://github.com/chrischall/workday-mcp/compare/v1.10.0...v1.10.1) (2026-12-23)
 
 
