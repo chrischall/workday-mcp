@@ -43,7 +43,7 @@
   },
   "dependencies": {
     "@chrischall/mcp-utils": "^3.17.1",
-    "@fetchproxy/server": "^3.6.2",
+    "@fetchproxy/server": "^3.10.1",
     "@modelcontextprotocol/server": "^2.6.0",
     "zod": "^4.6.5"
   },
